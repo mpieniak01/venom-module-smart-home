@@ -14,7 +14,17 @@ AUTH = {"X-Authenticated-User": "tester"}
 
 @pytest.fixture(autouse=True)
 def isolated_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("FEATURE_GOOGLE_HOME_BRIDGE", "true")
+    monkeypatch.setattr(service_module.SETTINGS, "FEATURE_GOOGLE_HOME_BRIDGE", True, raising=False)
+    monkeypatch.setattr(service_module.SETTINGS, "GOOGLE_HOME_BRIDGE_MODE", "mock", raising=False)
+    monkeypatch.setattr(
+        service_module.SETTINGS, "GOOGLE_HOME_BRIDGE_DATA_ROOT", str(tmp_path), raising=False
+    )
+    monkeypatch.setattr(
+        service_module.SETTINGS,
+        "GOOGLE_HOME_BRIDGE_REQUIRE_CONFIRM_FOR_HIGH_RISK",
+        True,
+        raising=False,
+    )
     monkeypatch.setenv("GOOGLE_HOME_BRIDGE_MODE", "mock")
     monkeypatch.setenv("GOOGLE_HOME_BRIDGE_DATA_ROOT", str(tmp_path))
     monkeypatch.setenv("GOOGLE_HOME_BRIDGE_REQUIRE_CONFIRM_FOR_HIGH_RISK", "true")
@@ -79,3 +89,89 @@ def test_audit_and_list_endpoints() -> None:
     assert health.status_code == 200
     assert health.json()["status"] in {"ok", "degraded", "down"}
 
+
+def test_ui_snapshot_contains_seed_tiles() -> None:
+    client = build_client()
+    response = client.get("/api/v1/google-home/ui/snapshot", headers=AUTH)
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["view_id"] == "home_components"
+    assert payload["room_id"] == "pokoj"
+    first_section = payload["sections"][0]
+    titles = {tile["title"] for tile in first_section["tiles"]}
+    assert "Monitoring" in titles
+    assert "Odkurzacz automatyczny Xiaomi H40" in titles
+
+
+def test_ui_action_triggers_command_and_state_update() -> None:
+    client = build_client()
+    action = client.post(
+        "/api/v1/google-home/ui/actions/device.air_purifier_xiaomi_4_compact",
+        json={"action": "toggle", "confirm": False},
+        headers=AUTH,
+    )
+    assert action.status_code == 200
+    payload = action.json()
+    assert payload["status"] == "accepted"
+    assert payload["command"]["status"] in {
+        "acknowledged",
+        "awaiting_confirmation",
+        "rejected_policy",
+    }
+
+    snapshot = client.get("/api/v1/google-home/ui/snapshot", headers=AUTH)
+    assert snapshot.status_code == 200
+    tiles = snapshot.json()["sections"][0]["tiles"]
+    states = {tile["entity_id"]: tile["state"] for tile in tiles}
+    assert states["device.air_purifier_xiaomi_4_compact"] in {"on", "off"}
+
+
+def test_ui_layout_get_put_roundtrip() -> None:
+    client = build_client()
+    current = client.get("/api/v1/google-home/ui/layout", headers=AUTH)
+    assert current.status_code == 200
+    layout = current.json()["layout"]
+    layout["room_title"] = "Room QA"
+
+    saved = client.put("/api/v1/google-home/ui/layout", json=layout, headers=AUTH)
+    assert saved.status_code == 200
+    assert saved.json()["layout"]["room_title"] == "Room QA"
+
+
+def test_ui_action_details_is_ignored() -> None:
+    client = build_client()
+    response = client.post(
+        "/api/v1/google-home/ui/actions/device.pokoj_nest",
+        json={"action": "details", "confirm": False},
+        headers=AUTH,
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "ignored"
+    assert payload["command"] is None
+
+
+def test_ui_action_entity_not_found() -> None:
+    client = build_client()
+    response = client.post(
+        "/api/v1/google-home/ui/actions/device.unknown",
+        json={"action": "toggle", "confirm": False},
+        headers=AUTH,
+    )
+    assert response.status_code == 404
+
+
+def test_ui_action_not_allowed_for_tile() -> None:
+    client = build_client()
+    response = client.post(
+        "/api/v1/google-home/ui/actions/device.pokoj_nest",
+        json={"action": "toggle", "confirm": False},
+        headers=AUTH,
+    )
+    assert response.status_code == 403
+
+
+def test_requires_authenticated_user_header() -> None:
+    client = build_client()
+    response = client.get("/api/v1/google-home/ui/snapshot")
+    assert response.status_code == 401

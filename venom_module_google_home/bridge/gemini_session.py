@@ -4,6 +4,8 @@ import os
 import time
 from dataclasses import dataclass
 
+from venom_core.config import SETTINGS
+
 from venom_module_google_home.bridge.android_driver import AndroidDriver
 
 
@@ -47,14 +49,22 @@ class AndroidGeminiBridge(GeminiBridge):
         return BridgeResult(ok=True, status="acknowledged", detail="android bridge acknowledged")
 
     def healthcheck(self) -> BridgeResult:
-        if not (os.getenv("GOOGLE_HOME_BRIDGE_DEVICE_ID") or "").strip():
+        raw_device_id = str(
+            getattr(SETTINGS, "GOOGLE_HOME_BRIDGE_DEVICE_ID", "")
+            or os.getenv("GOOGLE_HOME_BRIDGE_DEVICE_ID")
+            or ""
+        ).strip()
+        if not raw_device_id:
             return BridgeResult(ok=False, status="degraded", detail="missing bridge device id")
         return BridgeResult(ok=True, status="ok", detail="android bridge configured")
 
 
 def get_bridge() -> tuple[str, GeminiBridge]:
-    mode = (os.getenv("GOOGLE_HOME_BRIDGE_MODE") or "mock").strip().lower()
+    mode = str(
+        getattr(SETTINGS, "GOOGLE_HOME_BRIDGE_MODE", "")
+        or os.getenv("GOOGLE_HOME_BRIDGE_MODE")
+        or "mock"
+    ).strip().lower()
     if mode == "unofficial_gemini_mobile":
         return mode, AndroidGeminiBridge()
     return "mock", MockGeminiBridge()
-

@@ -16,4 +16,4 @@ def test_manifest_contract() -> None:
     assert policy["mutation_guard"] == "core_environment_policy"
     assert isinstance(policy["state_files"], list)
     assert "runtime-state.json" in policy["state_files"]
-
+    assert "layout-state.json" in policy["state_files"]

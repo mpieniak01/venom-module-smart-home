@@ -4,6 +4,7 @@ import os
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from venom_core.config import SETTINGS
 from venom_core.core.module_data_policy import ensure_module_mutation_allowed
 
 from venom_module_google_home.api.schemas import (
@@ -14,6 +15,11 @@ from venom_module_google_home.api.schemas import (
     CommandCreateRequest,
     CommandListResponse,
     DevicesResponse,
+    UiActionRequest,
+    UiActionResponse,
+    UiLayoutConfig,
+    UiLayoutResponse,
+    UiSnapshotResponse,
 )
 from venom_module_google_home.services.command_service import (
     MODULE_ID,
@@ -45,7 +51,8 @@ def _is_true(raw: str | None) -> bool:
 
 
 def _feature_guard() -> None:
-    if not _is_true(os.getenv("FEATURE_GOOGLE_HOME_BRIDGE")):
+    feature_enabled = bool(getattr(SETTINGS, "FEATURE_GOOGLE_HOME_BRIDGE", False))
+    if not feature_enabled:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Google Home module disabled",
@@ -53,7 +60,9 @@ def _feature_guard() -> None:
 
 
 def _allowed_users_guard(actor: str) -> None:
-    raw = (os.getenv("GOOGLE_HOME_BRIDGE_ALLOWED_USERS") or "").strip()
+    raw = str(getattr(SETTINGS, "GOOGLE_HOME_BRIDGE_ALLOWED_USERS", "") or "").strip()
+    if not raw:
+        raw = (os.getenv("GOOGLE_HOME_BRIDGE_ALLOWED_USERS") or "").strip()
     if not raw:
         return
     allowed = {item.strip() for item in raw.split(",") if item.strip()}
@@ -180,3 +189,57 @@ async def bridge_healthcheck(
     service: ServiceDep,
 ) -> BridgeHealthResponse:
     return service.bridge_healthcheck()
+
+
+@router.get("/ui/layout", response_model=UiLayoutResponse)
+async def get_ui_layout(
+    _feature: FeatureDep,
+    _actor: ActorDep,
+    service: ServiceDep,
+) -> UiLayoutResponse:
+    return UiLayoutResponse(layout=service.get_ui_layout())
+
+
+@router.put("/ui/layout", response_model=UiLayoutResponse)
+async def put_ui_layout(
+    payload: UiLayoutConfig,
+    _feature: FeatureDep,
+    actor: ActorDep,
+    service: ServiceDep,
+) -> UiLayoutResponse:
+    if actor == "unknown":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing authenticated user header",
+        )
+    return UiLayoutResponse(layout=service.save_ui_layout(payload))
+
+
+@router.get("/ui/snapshot", response_model=UiSnapshotResponse)
+async def get_ui_snapshot(
+    _feature: FeatureDep,
+    _actor: ActorDep,
+    service: ServiceDep,
+) -> UiSnapshotResponse:
+    return service.get_ui_snapshot()
+
+
+@router.post("/ui/actions/{entity_id}", response_model=UiActionResponse)
+async def run_ui_action(
+    entity_id: str,
+    payload: UiActionRequest,
+    _feature: FeatureDep,
+    actor: ActorDep,
+    service: ServiceDep,
+) -> UiActionResponse:
+    try:
+        return service.execute_ui_action(
+            entity_id=entity_id,
+            action=payload.action,
+            actor=actor,
+            confirm=payload.confirm,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc

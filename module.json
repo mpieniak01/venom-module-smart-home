@@ -15,7 +15,8 @@
         "commands-state.json",
         "audit-state.json",
         "devices-cache.json",
-        "bridge-state.json"
+        "bridge-state.json",
+        "layout-state.json"
       ]
     }
   },
