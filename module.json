@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "module_id": "google_home_bridge",
+  "display_name": "Google Home",
+  "backend": {
+    "router_import": "venom_module_google_home.api.routes:router",
+    "feature_flag": "FEATURE_GOOGLE_HOME_BRIDGE",
+    "module_api_version": "1.0.0",
+    "min_core_version": "1.5.0",
+    "data_policy": {
+      "storage_mode": "core_prefixed",
+      "mutation_guard": "core_environment_policy",
+      "state_files": [
+        "runtime-state.json",
+        "commands-state.json",
+        "audit-state.json",
+        "devices-cache.json",
+        "bridge-state.json"
+      ]
+    }
+  },
+  "frontend": {
+    "feature_flag": "NEXT_PUBLIC_FEATURE_GOOGLE_HOME_BRIDGE",
+    "nav_path": "/google-home",
+    "nav_label": "Google Home",
+    "nav_labels": {
+      "pl": "Google Home",
+      "en": "Google Home",
+      "de": "Google Home"
+    },
+    "component_import": "../../../modules/venom-module-google-home/web-next/page"
+  }
+}

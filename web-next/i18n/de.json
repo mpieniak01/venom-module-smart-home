@@ -1,0 +1,9 @@
+{
+  "title": "Google Home Bridge",
+  "subtitle": "Inoffizieller Best-Effort-Modus über Gemini Mobile",
+  "placeholder": "Zum Beispiel: Licht im Wohnzimmer ausschalten",
+  "send": "Senden",
+  "history": "Letzte Befehle",
+  "audit": "Audit",
+  "health": "Bridge-Health"
+}
