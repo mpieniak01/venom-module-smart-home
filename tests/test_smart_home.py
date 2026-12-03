@@ -41,6 +41,8 @@ def smart_home_client(tmp_path, monkeypatch):
             return httpx.Response(200, json=home.get("history", []))
         if request.method == "POST":
             home["commands"].append((request.url.path, json.loads(request.content)))
+            if home.get("reject_app") and request.url.path.endswith("select_option"):
+                return httpx.Response(500)
             if home["confirm"]:
                 data = json.loads(request.content)
                 if "/services/vacuum/" in request.url.path:
@@ -53,6 +55,15 @@ def smart_home_client(tmp_path, monkeypatch):
                     home["outlet_state"] = request.url.path.split("_")[-1]
                 elif data.get("entity_id") == "select.vacuum":
                     home["detail_states"]["select.vacuum"]["state"] = data["option"]
+                elif request.url.path.endswith("/media_player/volume_mute"):
+                    home["detail_states"][data["entity_id"]]["attributes"]["is_volume_muted"] = (
+                        data["is_volume_muted"]
+                    )
+                elif any(
+                    f"/services/{domain}/" in request.url.path
+                    for domain in ("media_player", "script", "remote")
+                ):
+                    pass
                 elif request.url.path.endswith("select_option"):
                     home["mode"] = data["option"]
                 else:
@@ -519,3 +530,118 @@ def test_trusted_lan_access_requires_verified_proxy_and_same_origin(smart_home_c
     assert client.get(ROOT, headers=headers).status_code == 403
     assert client.get(ROOT, headers={"Host": "outside.test"}).status_code == 403
     assert client.get(ROOT).status_code == 200
+
+
+def test_television_controls_only_configured_entities(smart_home_client):
+    client, home = smart_home_client
+    tv = "media_player.tv"
+    apps = "select.tv_apps"
+    remote = "remote.tv"
+    config_path = smart_home.CONFIG_DIR / "smart-home.json"
+    config = json.loads(config_path.read_text())
+    config["devices"].append({
+        "entity_id": tv, "name": "Philips",
+        "television": {"apps": apps, "remote": remote, "music_script": "script.tv_music"},
+    })
+    config["devices"][-1]["television"]["app_allowlist"] = ["Netflix", "YouTube", "Missing"]
+    config["devices"][-1]["television"]["youtube_player"] = "media_player.tv_youtube"
+    config_path.write_text(json.dumps(config))
+    home["detail_states"] = {
+        tv: {
+            "state": "buffering",
+            "attributes": {"supported_features": 1032, "is_volume_muted": False},
+        },
+        apps: {
+            "state": "unknown",
+            "attributes": {"options": ["YouTube", "Disney+", "Netflix", None]},
+        },
+        remote: {"state": "off"},
+    }
+    observed = client.get(ROOT).json()[-1]["television"]
+    assert observed == {
+        "volume_step": True, "muted": False, "apps": ["Netflix", "YouTube"],
+        "music": True, "remote": True, "youtube_link": True,
+    }
+
+    url = f"{ROOT}/{tv}/television"
+    assert client.post(url, json={"action": "music"}).status_code == 403
+    assert client.post(
+        f"{ROOT}/{LIGHT}/television", json={"action": "volume_up"}, headers=ORIGIN,
+    ).status_code == 403
+    assert client.post(
+        url, json={"action": "app", "option": "Disney+"}, headers=ORIGIN).status_code == 422
+    assert client.post(
+        url, json={"action": "music", "entity_id": "script.other"}, headers=ORIGIN,
+    ).status_code == 422
+    for payload in (
+        {"action": "volume_down"},
+        {"action": "app", "option": "Netflix"},
+        {"action": "music"},
+        {"action": "youtube_link", "url": "https://www.youtube.com/live/qJi_J_xg-Ro?si=test"},
+        {"action": "remote", "key": "ok"},
+    ):
+        result = client.post(url, json=payload, headers=ORIGIN)
+        assert result.status_code == 200 and result.json()["accepted"]
+        assert not result.json()["confirmed"]
+
+    assert client.post(
+        url, json={"action": "remote", "key": "Standby"}, headers=ORIGIN,
+    ).status_code == 422
+    mute = client.post(url, json={"action": "mute", "muted": True}, headers=ORIGIN).json()
+    assert mute["accepted"] and mute["confirmed"] and mute["device"]["television"]["muted"]
+    assert home["commands"] == [
+        ("/api/services/media_player/volume_down", {"entity_id": tv}),
+        ("/api/services/select/select_option", {"entity_id": apps, "option": "Netflix"}),
+        ("/api/services/script/tv_music", {}),
+        ("/api/services/media_player/play_media", {
+            "entity_id": "media_player.tv_youtube",
+            "media_content_type": "video",
+            "media_content_id": "qJi_J_xg-Ro",
+        }),
+        ("/api/services/remote/send_command", {"entity_id": remote, "command": "Confirm"}),
+        ("/api/services/media_player/volume_mute", {"entity_id": tv, "is_volume_muted": True}),
+    ]
+
+    home["confirm"] = False
+    pending = client.post(url, json={"action": "mute", "muted": False}, headers=ORIGIN).json()
+    assert pending["accepted"] and not pending["confirmed"]
+
+    home["detail_states"][tv]["state"] = "off"
+    home["detail_states"][apps]["state"] = "unavailable"
+    home["detail_states"][remote]["state"] = "unavailable"
+    assert client.get(ROOT).json()[-1]["television"] == {
+        "volume_step": False, "muted": None, "apps": [], "music": True, "remote": False,
+        "youtube_link": True,
+    }
+    assert client.post(
+        url, json={"action": "volume_up"}, headers=ORIGIN,
+    ).status_code == 422
+    assert client.post(
+        url, json={"action": "remote", "key": "ok"}, headers=ORIGIN,
+    ).status_code == 422
+    home["detail_states"][apps]["state"] = "unknown"
+    home["reject_app"] = True
+    failure = client.post(url, json={"action": "app", "option": "Netflix"}, headers=ORIGIN)
+    assert failure.status_code == 502
+    assert failure.json() == {"detail": "television_app_launch_failed"}
+
+
+@pytest.mark.parametrize(("link", "video"), [
+    ("https://youtu.be/qJi_J_xg-Ro?t=5", "qJi_J_xg-Ro"),
+    ("https://music.youtube.com/watch?v=qJi_J_xg-Ro", "qJi_J_xg-Ro"),
+    ("https://www.youtube.com/watch?v=qJi_J_xg-Ro&list=PL123", "qJi_J_xg-Ro"),
+    ("https://www.youtube.com/playlist?list=PL123", None),
+    ("https://www.youtube.com.evil.example/watch?v=qJi_J_xg-Ro", None),
+    ("https://user@www.youtube.com/watch?v=qJi_J_xg-Ro", None),
+    ("https://youtu.be/qJi_J_xg-Ro/other", None),
+    ("file://youtu.be/qJi_J_xg-Ro", None),
+    ("https://[bad", None),
+])
+def test_youtube_link_parser_accepts_only_video_links(link, video):
+    if video is not None:
+        assert smart_home.youtube_video_id(link) == video
+    else:
+        with pytest.raises(smart_home.HTTPException) as rejected:
+            smart_home.youtube_video_id(link)
+        assert rejected.value.status_code == 422
+        assert rejected.value.detail == "invalid_youtube_link"

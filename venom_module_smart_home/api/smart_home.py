@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -19,12 +21,16 @@ from .ha_socket import HomeAssistantSocketError, daily_energy, state_changes
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 CONFIG_DIR = Path.home() / ".config" / "venom"
-EntityId = Annotated[str, Field(pattern=r"^(light|switch|vacuum|camera)\.[a-z0-9_]+$")]
+EntityId = Annotated[str, Field(pattern=r"^(light|switch|vacuum|camera|media_player)\.[a-z0-9_]+$")]
 InfoEntityId = Annotated[
     str, Field(pattern=r"^(sensor|binary_sensor|select|switch|event|light)\.[a-z0-9_]+$")
 ]
 LightId = Annotated[str, Field(pattern=r"^light\.[a-z0-9_]+$")]
 SelectId = Annotated[str, Field(pattern=r"^select\.[a-z0-9_]+$")]
+MediaPlayerId = Annotated[str, Field(pattern=r"^media_player\.[a-z0-9_]+$")]
+RemoteId = Annotated[str, Field(pattern=r"^remote\.[a-z0-9_]+$")]
+ScriptId = Annotated[str, Field(pattern=r"^script\.[a-z0-9_]+$")]
+AppName = Annotated[str, Field(min_length=1, max_length=100)]
 SceneId = Annotated[str, Field(pattern=r"^scene\.[a-z0-9_]+$")]
 SceneKey = Annotated[str, Field(pattern=r"^[a-z0-9_]{1,60}$")]
 DeviceType = Literal["camera", "outlet"]
@@ -32,6 +38,16 @@ SensorId = Annotated[str, Field(pattern=r"^sensor\.[a-z0-9_]+$")]
 Channel = Annotated[int, Field(strict=True, ge=0, le=255)]
 Metric = Literal["pm25", "filter_life", "filter_used", "filter_left"]
 Rgb = tuple[Channel, Channel, Channel]
+RemoteKey = Literal["up", "down", "left", "right", "ok", "back", "home"]
+REMOTE_KEYS: dict[RemoteKey, str] = {
+    "up": "CursorUp",
+    "down": "CursorDown",
+    "left": "CursorLeft",
+    "right": "CursorRight",
+    "ok": "Confirm",
+    "back": "Back",
+    "home": "Home",
+}
 VacuumAction = Literal["start", "pause", "stop", "return_to_base"]
 # Home Assistant VacuumEntityFeature, allowed starting states and observed results.
 VACUUM_ACTIONS: dict[VacuumAction, tuple[int, set[str], set[str]]] = {
@@ -55,6 +71,14 @@ class DetailEntityConfig(BaseModel):
     chart: bool = False
 
 
+class TelevisionConfig(BaseModel):
+    remote: RemoteId | None = None
+    apps: SelectId | None = None
+    app_allowlist: list[AppName] | None = Field(default=None, max_length=100)
+    music_script: ScriptId | None = None
+    youtube_player: MediaPlayerId | None = None
+
+
 class DeviceConfig(BaseModel):
     entity_id: EntityId
     name: str
@@ -63,9 +87,17 @@ class DeviceConfig(BaseModel):
     vacuum_mode: SelectId | None = None
     energy_sensor: SensorId | None = None
     purifier: PurifierConfig | None = None
+    television: TelevisionConfig | None = None
     device_type: DeviceType | None = None
     brightness_members: list[LightId] = Field(default_factory=list)
     details: list[DetailEntityConfig] = Field(default_factory=list, max_length=24)
+
+
+    @model_validator(mode="after")
+    def check_television(self) -> DeviceConfig:
+        if (self.television is not None) != self.entity_id.startswith("media_player."):
+            raise ValueError("Media players require explicit television control")
+        return self
 
 
 class SceneLight(BaseModel):
@@ -126,6 +158,15 @@ class PurifierState(SelectState):
     measurements: dict[Metric, Measurement]
 
 
+class TelevisionState(BaseModel):
+    remote: bool | None = None
+    volume_step: bool
+    muted: bool | None = None
+    apps: list[str] = Field(default_factory=list)
+    music: bool = False
+    youtube_link: bool = False
+
+
 class DeviceState(BaseModel):
     entity_id: EntityId
     name: str
@@ -137,6 +178,7 @@ class DeviceState(BaseModel):
     energy_history: bool = False
     light: LightState | None = None
     purifier: PurifierState | None = None
+    television: TelevisionState | None = None
 
 
 class InfoReading(Measurement):
@@ -203,9 +245,42 @@ class ModeRequest(BaseModel):
     mode: Annotated[str, Field(min_length=1, max_length=100)]
 
 
+class TelevisionCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class VolumeCommand(TelevisionCommand):
+    action: Literal["volume_up", "volume_down"]
+
+
+class MuteCommand(TelevisionCommand):
+    action: Literal["mute"]
+    muted: bool
+
+
+class AppCommand(TelevisionCommand):
+    action: Literal["app"]
+    option: AppName
+
+
+class RemoteCommand(TelevisionCommand):
+    action: Literal["remote"]
+    key: RemoteKey
+
+
+class MusicCommand(TelevisionCommand):
+    action: Literal["music"]
+
+
+class YouTubeLinkCommand(TelevisionCommand):
+    action: Literal["youtube_link"]
+    url: Annotated[str, Field(min_length=1, max_length=2048)]
+
+
 class PowerResult(BaseModel):
     device: DeviceState
     confirmed: bool
+    accepted: bool = False
 
 
 class HistoryPoint(BaseModel):
@@ -370,6 +445,39 @@ async def read_purifier(client: httpx.AsyncClient, purifier: PurifierConfig) -> 
     )
 
 
+async def read_television(
+    client: httpx.AsyncClient, television: TelevisionConfig, state: str, attributes: dict,
+) -> TelevisionState:
+    # Home Assistant MediaPlayerEntityFeature: VOLUME_STEP and VOLUME_MUTE.
+    features = attributes.get("supported_features")
+    if type(features) is not int or state not in {"on", "playing", "paused", "idle", "buffering"}:
+        features = 0
+    muted = attributes.get("is_volume_muted")
+    apps = []
+    if television.apps:
+        app_state, app_attributes = await read_entity(client, television.apps)
+        options = app_attributes.get("options")
+        # A launcher may have options without a currently selected application.
+        if app_state != "unavailable" and isinstance(options, list):
+            apps = [
+                option for option in options if isinstance(option, str) and 1 <= len(option) <= 100
+            ]
+    if television.app_allowlist is not None:
+        apps = [name for name in dict.fromkeys(television.app_allowlist) if name in apps]
+    remote = None
+    if television.remote:
+        remote_state, _ = await read_entity(client, television.remote)
+        remote = remote_state in {"on", "off"}
+    return TelevisionState(
+        remote=remote,
+        volume_step=bool(features & 1024),
+        muted=muted if features & 8 and isinstance(muted, bool) else None,
+        apps=apps,
+        music=television.music_script is not None,
+        youtube_link=television.youtube_player is not None,
+    )
+
+
 async def read_device(client: httpx.AsyncClient, device: DeviceConfig) -> DeviceState:
     state, attributes = await read_entity(client, device.entity_id)
     light = light_state(attributes) if device.entity_id.startswith("light.") else None
@@ -398,6 +506,8 @@ async def read_device(client: httpx.AsyncClient, device: DeviceConfig) -> Device
         energy_history=device.energy_sensor is not None,
         light=light,
         purifier=await read_purifier(client, device.purifier) if device.purifier else None,
+        television=await read_television(client, device.television, state, attributes)
+        if device.television else None,
     )
 
 
@@ -544,6 +654,93 @@ async def set_light(
         )
 
 
+def youtube_video_id(url: str) -> str:
+    """Extract a video ID without fetching the submitted URL."""
+    try:
+        link = urlsplit(url.strip())
+    except ValueError as exc:
+        raise HTTPException(422, detail="invalid_youtube_link") from exc
+    if link.scheme not in {"http", "https"}:
+        raise HTTPException(422, detail="invalid_youtube_link")
+    host = link.netloc.lower()
+    parts = link.path.strip("/").split("/")
+    candidate = ""
+    if host == "youtu.be" and len(parts) == 1:
+        candidate = parts[0]
+    elif host in {"www.youtube.com", "youtube.com", "m.youtube.com", "music.youtube.com"}:
+        if parts == ["watch"]:
+            candidate = parse_qs(link.query).get("v", [""])[0]
+        elif len(parts) == 2 and parts[0] in {"live", "shorts", "embed"}:
+            candidate = parts[1]
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{11}", candidate):
+        raise HTTPException(422, detail="invalid_youtube_link")
+    return candidate
+
+
+@router.post("/devices/{entity_id}/television")
+async def control_television(
+    entity_id: EntityId,
+    request: Annotated[
+        VolumeCommand | MuteCommand | AppCommand | MusicCommand
+        | RemoteCommand | YouTubeLinkCommand,
+        Field(discriminator="action"),
+    ],
+) -> PowerResult:
+    config, token = load_config()
+    device = configured_device(config, entity_id)
+    settings = device.television
+    if settings is None:
+        raise HTTPException(403, detail="television_control_not_allowed")
+    async with home_assistant_client(token) as client:
+        current = await read_device(client, device)
+        television = current.television
+        if television is None:
+            raise HTTPException(409, detail="device_unavailable")
+        if isinstance(request, VolumeCommand) and television.volume_step:
+            service = f"media_player/{request.action}"
+            data = {"entity_id": device.entity_id}
+        elif isinstance(request, MuteCommand) and television.muted is not None:
+            service = "media_player/volume_mute"
+            data = {"entity_id": device.entity_id, "is_volume_muted": request.muted}
+        elif (
+            isinstance(request, AppCommand) and settings.apps and request.option in television.apps
+        ):
+            service = "select/select_option"
+            data = {"entity_id": settings.apps, "option": request.option}
+        elif isinstance(request, RemoteCommand) and settings.remote and television.remote:
+            service = "remote/send_command"
+            data = {"entity_id": settings.remote, "command": REMOTE_KEYS[request.key]}
+        elif isinstance(request, MusicCommand) and settings.music_script:
+            service = f"script/{settings.music_script.partition('.')[2]}"
+            data = {}
+        elif isinstance(request, YouTubeLinkCommand) and settings.youtube_player:
+            service = "media_player/play_media"
+            data = {
+                "entity_id": settings.youtube_player,
+                "media_content_type": "video",
+                "media_content_id": youtube_video_id(request.url),
+            }
+        else:
+            raise HTTPException(422, detail="television_action_unsupported")
+        try:
+            await query(client, "POST", f"services/{service}", json=data, timeout=30.0)
+        except HTTPException as exc:
+            if exc.detail == "home_assistant_error":
+                if isinstance(request, AppCommand):
+                    raise HTTPException(502, detail="television_app_launch_failed") from exc
+                if isinstance(request, YouTubeLinkCommand):
+                    raise HTTPException(502, detail="television_youtube_play_failed") from exc
+            raise
+        if isinstance(request, MuteCommand):
+            result = await confirm(
+                client, device, lambda observed: observed.television is not None
+                and observed.television.muted is request.muted,
+            )
+            result.accepted = True
+            return result
+        return PowerResult(device=current, confirmed=False, accepted=True)
+
+
 @router.post("/devices/{entity_id}/purifier-mode")
 async def set_purifier_mode(entity_id: str, request: ModeRequest) -> PowerResult:
     config, token = load_config()
@@ -656,6 +853,10 @@ async def events() -> StreamingResponse:
             entities.update(device.purifier.sensors.values())
         if device.vacuum_mode:
             entities.add(device.vacuum_mode)
+        if device.television:
+            entities.update(
+                entity for entity in (device.television.apps, device.television.remote) if entity
+            )
     entities.update(scene.entity_id for scene in config.scenes.values() if scene.entity_id)
     return StreamingResponse(
         state_changes(token, sorted(entities)), media_type="text/event-stream",

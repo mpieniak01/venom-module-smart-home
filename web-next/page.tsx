@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, CheckCircle2, Fan, Lightbulb, Plug, RefreshCw, WifiOff } from "lucide-react";
+import { Camera, CheckCircle2, Fan, Lightbulb, Plug, RefreshCw, Tv, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,8 @@ import { api, detailsCopy, type Device, type DeviceCommand, type PowerResult } f
 import { History, type Period } from "./history";
 
 import { Scenes } from "./scenes";
+import { TelevisionDetails } from "./television";
+import { TelevisionRemote } from "./television-remote";
 
 const tabs = ["devices", "history", "scenes"] as const;
 
@@ -22,6 +24,7 @@ const messages = {
   pl: {
     refresh: "Odśwież", loading: "Sprawdzam połączenie z Home Assistantem…",
     pending: "Oczekiwanie na potwierdzenie zmiany stanu.",
+    accepted: "Home Assistant przyjął polecenie.",
     online: "Home Assistant · online",
     issues: {
       offline: "Home Assistant nie odpowiada. Jeśli są zatrzymane, uruchom Docker Desktop i kontener home-assistant. Potem odśwież.",
@@ -39,6 +42,7 @@ const messages = {
   en: {
     refresh: "Refresh", loading: "Checking the connection to Home Assistant…",
     pending: "Waiting for state confirmation.",
+    accepted: "Home Assistant accepted the command.",
     online: "Home Assistant · online",
     issues: {
       offline: "Home Assistant is unreachable. Start Docker Desktop and the home-assistant container if they are stopped, then refresh.",
@@ -56,6 +60,7 @@ const messages = {
   de: {
     refresh: "Aktualisieren", loading: "Verbindung zu Home Assistant wird geprüft…",
     pending: "Warte auf Bestätigung des Gerätestatus.",
+    accepted: "Home Assistant hat den Befehl angenommen.",
     online: "Home Assistant · online",
     issues: {
       offline: "Home Assistant ist nicht erreichbar. Starte Docker Desktop und den Container home-assistant, falls sie gestoppt sind, und aktualisiere die Ansicht.",
@@ -85,7 +90,7 @@ export default function SmartHomePage() {
   const [refreshing, setRefreshing] = useState(false);
   const [issue, setIssue] = useState<ConnectionIssue>();
   const [pending, setPending] = useState<string>();
-  const [feedback, setFeedback] = useState<"pending" | "action">();
+  const [feedback, setFeedback] = useState<"pending" | "action" | "accepted">();
   const refreshRequest = useRef<AbortController | null>(null);
   const submitting = useRef(false);
   const queuedRefresh = useRef(false);
@@ -187,6 +192,8 @@ export default function SmartHomePage() {
       refreshRequest.current = null;
       setRefreshing(false);
     }
+    const reportInCard = command.endpoint === "television"
+      && (command.data.action === "app" || command.data.action === "youtube_link");
     setPending(device.entity_id);
     setFeedback(undefined);
     try {
@@ -198,7 +205,7 @@ export default function SmartHomePage() {
       if (!result.ok) {
         const connectionIssue = await readConnectionIssue(result);
         if (connectionIssue) setIssue(connectionIssue);
-        else setFeedback("action");
+        else if (!reportInCard) setFeedback("action");
         return false;
       }
       const action: PowerResult = await result.json();
@@ -211,8 +218,8 @@ export default function SmartHomePage() {
           light: { ...item.light, member_brightness: { ...item.light.member_brightness, [device.entity_id]: level } },
         };
       }));
-      if (!action.confirmed) setFeedback("pending");
-      return action.confirmed;
+      if (!action.confirmed && !reportInCard) setFeedback(action.accepted ? "accepted" : "pending");
+      return action.confirmed || action.accepted;
     } catch {
       setIssue("venom");
       return false;
@@ -276,7 +283,7 @@ export default function SmartHomePage() {
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {devices?.map((device) => {
           const camera = device.device_type === "camera" || device.entity_id.startsWith("camera.");
-          const Icon = camera ? Camera : device.entity_id.startsWith("light.") ? Lightbulb :
+          const Icon = device.television ? Tv : camera ? Camera : device.entity_id.startsWith("light.") ? Lightbulb :
             device.entity_id.startsWith("switch.") ? Plug : Fan;
           const state = copy.states[device.state as keyof typeof copy.states] ?? device.state;
           const powerAvailable = device.state === "on" || device.state === "off";
@@ -317,6 +324,15 @@ export default function SmartHomePage() {
                 {device.light && device.power_control && (
                   <LightDetails key={issue ?? device.state} light={device.light} name={device.name} devices={devices} copy={details}
                     disabled={Boolean(issue) || device.state !== "on"} busy={Boolean(pending)}
+                    submit={command => submit(device, command)} />
+                )}
+                {device.television && (
+                  <TelevisionDetails television={device.television} disabled={controlDisabled} copy={details.television}
+                    submit={command => submit(device, command)} />
+                )}
+                {device.television?.remote != null && (
+                  <TelevisionRemote copy={details.remote} offline={Boolean(issue) || !device.television.remote}
+                    busy={Boolean(pending)}
                     submit={command => submit(device, command)} />
                 )}
                 {device.vacuum_mode && <VacuumMode device={device} disabled={controlDisabled} copy={details}

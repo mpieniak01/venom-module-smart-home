@@ -14,6 +14,7 @@ export type Light = {
 
 export type Metric = "pm25" | "filter_life" | "filter_used" | "filter_left";
 export type VacuumAction = "start" | "pause" | "stop" | "return_to_base";
+export type RemoteKey = "up" | "down" | "left" | "right" | "ok" | "back" | "home";
 export type Device = {
   entity_id: string;
   name: string;
@@ -24,23 +25,38 @@ export type Device = {
   vacuum_mode?: { mode: string | null; options: string[] } | null;
   energy_history?: boolean;
   light?: Light | null;
+  television?: {
+    remote?: boolean | null;
+    volume_step: boolean;
+    muted: boolean | null;
+    apps: string[];
+    music: boolean;
+    youtube_link?: boolean;
+  } | null;
   purifier?: {
     mode: string | null;
     options: string[];
     measurements: Partial<Record<Metric, { state: string; unit: string | null }>>;
   } | null;
 };
-export type PowerResult = { device: Device; confirmed: boolean };
+export type PowerResult = { device: Device; confirmed: boolean; accepted?: boolean };
 export type LightSetting =
   | { kind: "brightness_raw"; value: number }
   | { kind: "temperature"; value: number }
   | { kind: "effect"; value: string }
   | { kind: "rgb"; value: [number, number, number] };
+type TelevisionCommand =
+  | { action: "volume_up" | "volume_down" | "music" }
+  | { action: "mute"; muted: boolean }
+  | { action: "app"; option: string }
+  | { action: "remote"; key: RemoteKey }
+  | { action: "youtube_link"; url: string };
 export type DeviceCommand =
   | { endpoint: "power"; data: { state: "on" | "off" } }
   | { endpoint: "light"; data: LightSetting }
   | { endpoint: "purifier-mode" | "vacuum-mode"; data: { mode: string } }
-  | { endpoint: "vacuum"; data: { action: VacuumAction } };
+  | { endpoint: "vacuum"; data: { action: VacuumAction } }
+  | { endpoint: "television"; data: TelevisionCommand };
 
 export const api = "/api/v1/smart-home";
 
@@ -55,6 +71,18 @@ export const detailsCopy = {
       lastChanged: "Ostatnia zmiana stanu", lastUpdated: "Ostatnia aktualizacja", colorMode: "Tryb koloru",
       effect: "Efekt światła", temperatureRange: "Zakres temperatury",
       values: { Charging: "Ładuje się", Vacuuming: "Odkurzanie", "No Faults": "Brak błędów", Color: "Kolor" } },
+    remote: { title: "Pilot TV", keyboard: "Klawiatura: strzałki, Enter i Esc.",
+      key: { up: "W górę", down: "W dół", left: "W lewo", right: "W prawo", ok: "OK",
+        back: "Wstecz", home: "Home" } },
+    television: { up: "Głośniej", down: "Ciszej", mute: "Wycisz", unmute: "Wyłącz wyciszenie",
+      apps: "Aplikacja TV", choose: "Wybierz aplikację", launch: "Uruchom",
+      launching: "Uruchamiam aplikację…", launched: "Home Assistant przyjął polecenie.",
+      launchFailed: "Nie udało się uruchomić aplikacji. Możesz otworzyć ją pilotem.",
+      music: "Włącz muzykę z YouTube",
+      youtube: { title: "Odtwórz link YouTube", label: "Link do filmu lub transmisji",
+        play: "Odtwórz", sending: "Wysyłam link do telewizora…",
+        sent: "Home Assistant przyjął link.",
+        failed: "Nie udało się odtworzyć. Sprawdź link do filmu lub transmisji YouTube." } },
     power: "Zasilanie", resume: "Wznów sprzątanie",
     vacuum: { start: "Rozpocznij sprzątanie", pause: "Wstrzymaj", stop: "Zatrzymaj", return_to_base: "Wróć do bazy" },
     devices: "Urządzenia", history: "Historia", device: "Urządzenie", range: "Zakres",
@@ -79,6 +107,18 @@ export const detailsCopy = {
       lastChanged: "Last state change", lastUpdated: "Last updated", colorMode: "Color mode",
       effect: "Light effect", temperatureRange: "Temperature range",
       values: { Charging: "Charging", Vacuuming: "Vacuuming", "No Faults": "No faults", Color: "Color" } },
+    remote: { title: "TV remote", keyboard: "Keyboard: arrow keys, Enter and Esc.",
+      key: { up: "Up", down: "Down", left: "Left", right: "Right", ok: "OK",
+        back: "Back", home: "Home" } },
+    television: { up: "Volume up", down: "Volume down", mute: "Mute", unmute: "Unmute",
+      apps: "TV app", choose: "Choose an app", launch: "Open",
+      launching: "Opening the app…", launched: "Home Assistant accepted the command.",
+      launchFailed: "The app did not open. You can open it with the remote.",
+      music: "Play music from YouTube",
+      youtube: { title: "Play a YouTube link", label: "Video or live stream link",
+        play: "Play", sending: "Sending the link to the TV…",
+        sent: "Home Assistant accepted the link.",
+        failed: "Unable to play. Check the YouTube video or live stream link." } },
     power: "Power", resume: "Resume cleaning",
     vacuum: { start: "Start cleaning", pause: "Pause", stop: "Stop", return_to_base: "Return to dock" },
     devices: "Devices", history: "History", device: "Device", range: "Range",
@@ -101,6 +141,18 @@ export const detailsCopy = {
       lastChanged: "Letzte Zustandsänderung", lastUpdated: "Letzte Aktualisierung", colorMode: "Farbmodus",
       effect: "Lichteffekt", temperatureRange: "Temperaturbereich",
       values: { Charging: "Wird geladen", Vacuuming: "Saugen", "No Faults": "Keine Fehler", Color: "Farbe" } },
+    remote: { title: "TV-Fernbedienung", keyboard: "Tastatur: Pfeiltasten, Enter und Esc.",
+      key: { up: "Nach oben", down: "Nach unten", left: "Nach links", right: "Nach rechts",
+        ok: "OK", back: "Zurück", home: "Home" } },
+    television: { up: "Lauter", down: "Leiser", mute: "Stummschalten", unmute: "Ton einschalten",
+      apps: "TV-App", choose: "App auswählen", launch: "Öffnen",
+      launching: "App wird geöffnet…", launched: "Home Assistant hat den Befehl angenommen.",
+      launchFailed: "Die App konnte nicht geöffnet werden. Öffne sie mit der Fernbedienung.",
+      music: "Musik von YouTube abspielen",
+      youtube: { title: "YouTube-Link abspielen", label: "Link zum Video oder Livestream",
+        play: "Abspielen", sending: "Link wird an den Fernseher gesendet…",
+        sent: "Home Assistant hat den Link angenommen.",
+        failed: "Wiedergabe fehlgeschlagen. Prüfe den Link zum YouTube-Video oder Livestream." } },
     power: "Strom", resume: "Reinigung fortsetzen",
     vacuum: { start: "Reinigung starten", pause: "Pausieren", stop: "Anhalten", return_to_base: "Zur Ladestation" },
     devices: "Geräte", history: "Verlauf", device: "Gerät", range: "Zeitraum",

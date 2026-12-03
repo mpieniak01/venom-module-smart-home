@@ -282,3 +282,154 @@ test("renders camera detections and does not print encoded event states as senso
   assert.ok(screen.getByText("Wykryto"));
   assert.equal(screen.queryByText("detected"), null);
 });
+
+
+test("TV sends only its supported controls and shows Home Assistant acceptance", async (t) => {
+  t.after(cleanup);
+  const television = { volume_step: true, muted: false, apps: ["Netflix", "YouTube"], music: true };
+  const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
+  const commands = [];
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    if (path.endsWith("/devices")) return Response.json([tv]);
+    assert.match(path, /media_player\.philips\/television$/);
+    const command = JSON.parse(options.body);
+    commands.push(command);
+    if (command.action === "mute") {
+      return Response.json({ device: { ...tv, television: { ...television, muted: true } }, confirmed: true });
+    }
+    return Response.json({ device: tv, accepted: true, confirmed: false });
+  });
+
+  render(createElement(SmartHomePage));
+  fireEvent.click(await screen.findByRole("button", { name: "Głośniej" }));
+  await screen.findByText("Home Assistant przyjął polecenie.");
+  const apps = screen.getByRole("group", { name: "Aplikacja TV" });
+  assert.equal(within(apps).getAllByRole("button").length, 2);
+  assert.ok(within(apps).getByRole("button", { name: "YouTube", exact: true }));
+  assert.equal(screen.queryByRole("combobox", { name: "Aplikacja TV" }), null);
+  const netflix = within(apps).getByRole("button", { name: "Netflix" });
+  netflix.focus();
+  fireEvent.click(netflix);
+  await waitFor(() => assert.deepEqual(commands.at(-1), { action: "app", option: "Netflix" }));
+  assert.equal(document.activeElement, netflix);
+  await waitFor(() => assert.equal(screen.getByRole("button", { name: "Wycisz" }).disabled, false));
+  fireEvent.click(screen.getByRole("button", { name: "Wycisz" }));
+  await screen.findByRole("button", { name: "Wyłącz wyciszenie" });
+  fireEvent.click(screen.getByRole("button", { name: "Włącz muzykę z YouTube" }));
+  await waitFor(() => assert.deepEqual(commands, [
+    { action: "volume_up" }, { action: "app", option: "Netflix" },
+    { action: "mute", muted: true }, { action: "music" },
+  ]));
+});
+
+
+test("TV remote keeps direction keys ordered and handles Enter only within the pad", async (t) => {
+  t.after(cleanup);
+  const television = { volume_step: false, muted: null, apps: ["Netflix", "YouTube", "Prime Video"], music: false, remote: true };
+  const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
+  const requests = [];
+  const first = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    if (path.endsWith("/devices")) return Response.json([tv]);
+    requests.push(JSON.parse(options.body));
+    if (requests.length === 1) await first.promise;
+    return Response.json({ device: tv, accepted: true, confirmed: false });
+  });
+
+  render(createElement(SmartHomePage));
+  const pad = await screen.findByRole("group", { name: "Pilot TV" });
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Aplikacja TV" }), { key: "Enter" });
+  assert.deepEqual(requests, []);
+  fireEvent.click(within(pad).getByRole("button", { name: "W lewo" }));
+  fireEvent.keyDown(pad, { key: "ArrowDown" });
+  fireEvent.keyDown(within(pad).getByRole("button", { name: "W lewo" }), { key: "Enter" });
+  assert.deepEqual(requests, [{ action: "remote", key: "left" }]);
+  first.resolve();
+  await waitFor(() => assert.deepEqual(requests, [
+    { action: "remote", key: "left" },
+    { action: "remote", key: "down" },
+    { action: "remote", key: "ok" },
+  ]));
+  await waitFor(() => assert.equal(screen.getByRole("combobox", { name: "Aplikacja TV" }).disabled, false));
+  fireEvent.click(screen.getByRole("button", { name: "Wstecz" }));
+  await waitFor(() => assert.deepEqual(requests.at(-1), { action: "remote", key: "back" }));
+});
+
+
+test("a rejected app launch keeps the choice, focus and other TV controls available", async (t) => {
+  t.after(cleanup);
+  const television = { volume_step: true, muted: false, apps: ["Netflix", "Disney+", "YouTube"], music: true, remote: true };
+  const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
+  t.mock.method(globalThis, "fetch", async (path) => path.endsWith("/devices")
+    ? Response.json([tv])
+    : Response.json({ detail: "television_app_launch_failed" }, { status: 502 }));
+
+  render(createElement(SmartHomePage));
+  const apps = await screen.findByRole("combobox", { name: "Aplikacja TV" });
+  fireEvent.change(apps, { target: { value: "Disney+" } });
+  const launch = screen.getByRole("button", { name: "Uruchom" });
+  launch.focus();
+  fireEvent.click(launch);
+  await screen.findByText("Nie udało się uruchomić aplikacji. Możesz otworzyć ją pilotem.");
+  assert.equal(apps.value, "Disney+");
+  assert.equal(document.activeElement, launch);
+  assert.equal(screen.getByRole("button", { name: "OK" }).disabled, false);
+  assert.ok(screen.getByText("Home Assistant · online"));
+});
+
+
+test("one-off YouTube links use a separate action and leave the music shortcut intact", async (t) => {
+  t.after(cleanup);
+  const television = { volume_step: false, muted: null, apps: [], music: true, youtube_link: true };
+  const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
+  const commands = [];
+  t.mock.method(globalThis, "fetch", async (path, request) => {
+    if (path.endsWith("/devices")) return Response.json([tv]);
+    commands.push(JSON.parse(request.body));
+    return Response.json({ device: tv, accepted: true, confirmed: false });
+  });
+
+  render(createElement(SmartHomePage));
+  fireEvent.click(await screen.findByText("Odtwórz link YouTube"));
+  const linkField = screen.getByRole("textbox", { name: "Link do filmu lub transmisji" });
+  const url = "https://youtu.be/qJi_J_xg-Ro";
+  fireEvent.change(linkField, { target: { value: url } });
+  fireEvent.click(screen.getByRole("button", { name: "Odtwórz", exact: true }));
+  await screen.findByText("Home Assistant przyjął link.");
+  assert.equal(linkField.value, url);
+  fireEvent.click(screen.getByRole("button", { name: "Włącz muzykę z YouTube" }));
+  await waitFor(() => assert.deepEqual(commands, [
+    { action: "youtube_link", url }, { action: "music" },
+  ]));
+});
+
+
+test("a new TV app launch clears old feedback and locks the remote until the launch returns", async (t) => {
+  t.after(cleanup);
+  const television = { volume_step: false, muted: null, apps: ["Netflix", "YouTube"], music: false, remote: true };
+  const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
+  const appLaunch = Promise.withResolvers();
+  const commands = [];
+  t.mock.method(globalThis, "fetch", async (path, request) => {
+    if (path.endsWith("/devices")) return Response.json([tv]);
+    const command = JSON.parse(request.body);
+    commands.push(command);
+    if (command.action === "remote") return Response.json({ detail: "television_action_unsupported" }, { status: 422 });
+    await appLaunch.promise;
+    return Response.json({ device: tv, accepted: true, confirmed: false });
+  });
+
+  render(createElement(SmartHomePage));
+  const ok = await screen.findByRole("button", { name: "OK" });
+  fireEvent.click(ok);
+  await screen.findByText("Nie udało się potwierdzić polecenia. Odśwież stan urządzenia.");
+  fireEvent.click(screen.getByRole("button", { name: "Netflix" }));
+  await screen.findByText("Uruchamiam aplikację…");
+  assert.equal(ok.disabled, true);
+  assert.equal(screen.queryByText("Nie udało się potwierdzić polecenia. Odśwież stan urządzenia."), null);
+  fireEvent.click(ok);
+  assert.deepEqual(commands, [{ action: "remote", key: "ok" }, { action: "app", option: "Netflix" }]);
+  appLaunch.resolve();
+  await screen.findByText("Home Assistant przyjął polecenie.");
+  assert.equal(ok.disabled, false);
+});
