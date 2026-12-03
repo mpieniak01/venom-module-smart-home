@@ -1,0 +1,64 @@
+name: Smart Home CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend lint, tests and coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ENV_FILE: /dev/null
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: mpieniak01/Venom
+          ref: main
+          path: venom-core
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          path: venom-core/modules/venom-module-smart-home
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - working-directory: venom-core/modules/venom-module-smart-home
+        run: |
+          python -m pip install -e ".[dev]" pydantic-settings
+          make pr-fast check-new-code-coverage
+
+  frontend:
+    name: Frontend typecheck and panel tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: mpieniak01/Venom
+          ref: main
+          path: venom-core
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          path: venom-core/modules/venom-module-smart-home
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: venom-core/web-next/.nvmrc
+          cache: npm
+          cache-dependency-path: venom-core/web-next/package-lock.json
+      - run: npm --prefix venom-core/web-next ci
+      - run: |
+          cd venom-core/web-next
+          node scripts/prepare-optional-module-node-paths.mjs
+          node scripts/generate-optional-modules.mjs
+          ./node_modules/.bin/tsc --noEmit
+          node --import tsx --import ./tests/component-test-setup.ts --test ../modules/venom-module-smart-home/tests/*.mjs

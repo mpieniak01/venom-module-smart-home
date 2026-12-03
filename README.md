@@ -1,23 +1,94 @@
-# Venom Module: Google Home Bridge (Unofficial)
+# Smart Home w Venomie
 
-Optional module for best-effort command relay to Google Home via Gemini mobile bridge.
+Moduł udostępnia panel `/smart-home` i pobiera bieżące stany przez lokalne API Home Assistanta pod adresem `http://127.0.0.1:8123`.
 
-## Enable
-1. Add module manifest to `API_OPTIONAL_MODULES`, for example:
-   `manifest:/home/ubuntu/venom/modules/venom-module-google-home/module.json`
-2. Enable backend flag:
-   `FEATURE_GOOGLE_HOME_BRIDGE=true`
-3. Enable frontend flag:
-   `NEXT_PUBLIC_FEATURE_GOOGLE_HOME_BRIDGE=true`
+## Codzienna obsługa
 
-## Key env
-- `GOOGLE_HOME_BRIDGE_ENABLED=true`
-- `GOOGLE_HOME_BRIDGE_MODE=mock` (`mock` or `unofficial_gemini_mobile`)
-- `GOOGLE_HOME_BRIDGE_ALLOWED_USERS=user1,user2`
-- `GOOGLE_HOME_BRIDGE_REQUIRE_CONFIRM_FOR_HIGH_RISK=true`
-- `GOOGLE_HOME_BRIDGE_DATA_ROOT=/tmp/venom-google-home`
+W obecnej instalacji Home Assistant działa jako kontener `home-assistant` w Docker Desktop na Windowsie. Venom łączy się z jego lokalnym API. Home Assistant prowadzi integrację Xiaomi i zapisuje historię urządzeń. Jeśli zatrzymasz Docker Desktop na czas grania, Smart Home w Venomie pokaże utratę połączenia. Po wznowieniu uruchom kontener `home-assistant` i wybierz **Odśwież** w Venomie.
 
-## API base path
-- `/api/v1/google-home/*`
+| Komunikat w Smart Home | Co sprawdzić |
+| --- | --- |
+| **Home Assistant · online** | Venom odczytał listę wybranych encji. Status konkretnego urządzenia znajdziesz na jego karcie. |
+| **Home Assistant nie odpowiada** | Sprawdź Docker Desktop i stan kontenera `home-assistant`. Panel Home Assistanta jest pod adresem [127.0.0.1:8123](http://127.0.0.1:8123/). |
+| **Home Assistant odrzucił token Venoma** | Sprawdź token dostępu Home Assistanta zapisany po stronie backendu. |
+| **Home Assistant odpowiada błędem** | Otwórz jego panel i sprawdź stan integracji Xiaomi Home. |
+| **Panel nie może odczytać danych z Venoma** | Sprawdź lokalny backend Venoma. |
 
-This module is unofficial and best-effort only.
+Panel odświeża stany po zdarzeniach Home Assistanta przekazywanych przez backend. Po utracie strumienia przechodzi na odczyt przez REST co 10 sekund, gdy karta jest widoczna. Przy utracie połączenia ukrywa poprzednie stany i blokuje przełączniki do udanego odczytu. Przycisk **Odśwież** pozwala sprawdzić połączenie od razu.
+
+## Urządzenia i historia
+
+- **Urządzenia** pokazują stan i szczegóły dostępne w Home Assistancie. Przełącznik zasilania obok nazwy jest zielony, gdy urządzenie działa, i szary, gdy jest wyłączone. Na włączonym świetle ustaw jasność, wybierz próbkę RGB albo zmień temperaturę barwową. Panel reaguje od razu. W trakcie wysyłania polecenia można dalej regulować światło, a włącznik zachowuje kolor stanu zasilania. Po odpowiedzi panel wysyła najnowszą oczekującą wartość. Jasność używa skali Home Assistanta od 1 do 255 i pokazuje 100% po odczycie 255. Dla grupy z `brightness_members` panel pokazuje odczyty poszczególnych żarówek.
+- Na karcie **Oczyszczacz powietrza** można zmienić tryb oraz odczytać PM2.5, procent życia filtra, czas użycia i pozostałe dni. Lista trybów zależy od urządzenia. Wartość 0% to odczyt czujnika.
+- Karta **Monitoring** ma przełącznik pracy kamery obok nazwy. Steruje właściwością `on` w usłudze Xiaomi Camera Control. Obecna integracja Home Assistanta udostępnia ustawienia kamery bez źródła obrazu. Gniazdko oczyszczacza ma przełącznik zasilania. Odkurzacz pokazuje akcje dostępne dla bieżącego stanu, m.in. rozpoczęcie lub wznowienie sprzątania, pauzę, stop i powrót do bazy.
+- Kliknięcie nazwy urządzenia otwiera okno z odczytami i czasem ostatniej zmiany stanu. Z tego okna można przejść do historii wybranego urządzenia.
+- W zakładce **Historia** wybierz urządzenie i zakres **24 godziny** lub **7 dni**. Dla oczyszczacza lista obejmuje stan, tryb i zapisane pomiary, a wykres pokazuje trend PM2.5. Dostępność zapisów zależy od konfiguracji i retencji historii Home Assistanta. Monitoring pokazuje zdarzenia ruchu i głośnego dźwięku, H40 odczyty akumulatora, a gniazdko moc, licznik i dostępne dobowe zużycie energii.
+
+## Decyzja architektoniczna
+
+Home Assistant pozostaje centralą urządzeń, a Venom jest panelem codziennego sterowania. Zakończyliśmy projekt Google Home Bridge, gdy oficjalna integracja Xiaomi Home w Home Assistancie pozwoliła potwierdzić sterowanie fizyczną Lampką z Venoma. Obecna instalacja pozostaje w Docker Desktop. Natywny Docker w WSL i własny klient API Xiaomi pozostają wariantami do ewentualnego ponownego rozważenia.
+
+## Włączenie modułu
+
+- Sklonuj to repozytorium jako `modules/venom-module-smart-home` w katalogu Venoma. Z katalogu głównego Venoma zainstaluj pakiet w środowisku backendu:
+
+  ```bash
+  .venv/bin/python -m pip install -e ./modules/venom-module-smart-home
+  ```
+
+- Dopisz do listy `API_OPTIONAL_MODULES` wpis `manifest:/ścieżka/do/venom/modules/venom-module-smart-home/module.json`. Jeśli aktualizujesz Google Home Bridge, usuń z listy jego wpis i zastąp go wpisem Smart Home.
+- Ustaw `NEXT_PUBLIC_FEATURE_SMART_HOME=true` w profilu frontendu Venoma. Po zapisaniu ustawień uruchom ponownie Venoma przez jego standardowy launcher.
+- W pliku `~/.config/venom/smart-home.token` zapisz token Home Assistanta dostępny tylko dla użytkownika backendu. Ustaw uprawnienia `600`.
+- W pliku `~/.config/venom/smart-home.json` zapisz wybrane encje.
+
+```json
+{
+  "devices": [
+    {"entity_id": "light.lampka", "name": "Lampka", "power_control": true},
+    {"entity_id": "vacuum.odkurzacz", "name": "Odkurzacz"}
+  ]
+}
+```
+
+`power_control` pozwala włączać i wyłączać skonfigurowane encje `light` i `switch`. Dla odkurzacza dodaj `vacuum_control: true` do wpisu w `devices`, aby udostępnić jego akcje. Po poleceniu moduł odczytuje stan z Home Assistanta i pokazuje, czy został potwierdzony. Aby pokazać przełącznik kamery, dodaj encję `switch` wystawioną przez integrację Xiaomi z `device_type: "camera"` i `power_control: true`.
+
+Dla oczyszczacza można dodać obiekt `purifier` do urządzenia w `devices`. `mode` wskazuje encję `select`, a `sensors` przypisuje encje `sensor` do pomiarów.
+
+```json
+{
+  "entity_id": "switch.oczyszczacz",
+  "name": "Oczyszczacz powietrza",
+  "power_control": true,
+  "purifier": {
+    "mode": "select.tryb_oczyszczacza",
+    "sensors": {
+      "pm25": "sensor.oczyszczacz_pm25",
+      "filter_life": "sensor.oczyszczacz_filtr_procent",
+      "filter_used": "sensor.oczyszczacz_filtr_godziny",
+      "filter_left": "sensor.oczyszczacz_filtr_dni"
+    }
+  }
+}
+```
+
+Dodatkowe odczyty do okna urządzenia można dopisać do `details` we wpisie w `devices`. Każdy odczyt ma `entity_id`, `name` i opcjonalnie `unit`, jeśli Home Assistant nie zgłasza jednostki. `details` udostępnia odczyt wymienionych encji w oknie urządzenia.
+
+Włącz historię odczytu przez `history: true` w `details`. Dla wykresu odczytu dodaj `chart: true` i jednostkę `unit`. Pole `energy_sensor` wskazuje czujnik zużycia energii obsługiwany przez statystyki Home Assistanta. Pole `vacuum_mode` wskazuje encję `select` odpowiadającą za tryb sprzątania H40. Opcje efektu światła pochodzą z `effect_list` w Home Assistancie.
+
+Zakładka **Sceny** korzysta z jawnych wpisów w `scenes`. Każdy wpis ma nazwę i albo `entity_id` istniejącej sceny Home Assistanta, albo `lights` z konfiguracją urządzeń oświetleniowych już włączonych do sterowania w `devices`.
+
+```json
+{
+  "scenes": {
+    "dobranoc": {"name": "Dobranoc", "entity_id": "scene.dobranoc"},
+    "wieczor": {
+      "name": "Wieczór",
+      "lights": {"light.lampka": {"state": "on", "brightness": 64, "color_temp_kelvin": 2700}}
+    }
+  }
+}
+```
+
+API Venoma używa prefiksu `/api/v1/smart-home`. Smart Home działa z komputera w profilu `secure` oraz dla operatorów na skonfigurowanym wejściu `trusted_lan`. Na telefonie podłączonym do tej samej zaufanej sieci Wi-Fi otwórz adres LAN panelu z końcówką `/smart-home`. Token Home Assistanta pozostaje w backendzie, a polecenia z LAN muszą pochodzić z tego samego originu, z którego otwarto panel.
+
+Instrukcję konfiguracji portu, dozwolonych adresów i zapory znajdziesz w [przewodniku LAN Venoma](https://github.com/mpieniak01/Venom/blob/main/docs/PL/HTTP_LAN_ACCESS.md).

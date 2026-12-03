@@ -1,4 +1,4 @@
-# Coding Agent Rules (venom-module-google-home)
+# Coding Agent Rules (venom-module-smart-home)
 
 ## Required gates
 Before marking work as done, run:
