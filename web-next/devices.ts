@@ -31,6 +31,7 @@ export type Device = {
     muted: boolean | null;
     apps: string[];
     music: boolean;
+    youtube_link?: boolean;
   } | null;
   purifier?: {
     mode: string | null;
@@ -48,7 +49,8 @@ type TelevisionCommand =
   | { action: "volume_up" | "volume_down" | "music" }
   | { action: "mute"; muted: boolean }
   | { action: "app"; option: string }
-  | { action: "remote"; key: RemoteKey };
+  | { action: "remote"; key: RemoteKey }
+  | { action: "youtube_link"; url: string };
 export type DeviceCommand =
   | { endpoint: "power"; data: { state: "on" | "off" } }
   | { endpoint: "light"; data: LightSetting }
@@ -76,7 +78,11 @@ export const detailsCopy = {
       apps: "Aplikacja TV", choose: "Wybierz aplikację", launch: "Uruchom",
       launching: "Uruchamiam aplikację…", launched: "Home Assistant przyjął polecenie.",
       launchFailed: "Nie udało się uruchomić aplikacji. Możesz otworzyć ją pilotem.",
-      music: "Włącz muzykę z YouTube" },
+      music: "Włącz muzykę z YouTube",
+      youtube: { title: "Odtwórz link YouTube", label: "Link do filmu lub transmisji",
+        play: "Odtwórz", sending: "Wysyłam link do telewizora…",
+        sent: "Home Assistant przyjął link.",
+        failed: "Nie udało się odtworzyć. Sprawdź link do filmu lub transmisji YouTube." } },
     power: "Zasilanie", resume: "Wznów sprzątanie",
     vacuum: { start: "Rozpocznij sprzątanie", pause: "Wstrzymaj", stop: "Zatrzymaj", return_to_base: "Wróć do bazy" },
     devices: "Urządzenia", history: "Historia", device: "Urządzenie", range: "Zakres",
@@ -108,7 +114,11 @@ export const detailsCopy = {
       apps: "TV app", choose: "Choose an app", launch: "Open",
       launching: "Opening the app…", launched: "Home Assistant accepted the command.",
       launchFailed: "The app did not open. You can open it with the remote.",
-      music: "Play music from YouTube" },
+      music: "Play music from YouTube",
+      youtube: { title: "Play a YouTube link", label: "Video or live stream link",
+        play: "Play", sending: "Sending the link to the TV…",
+        sent: "Home Assistant accepted the link.",
+        failed: "Unable to play. Check the YouTube video or live stream link." } },
     power: "Power", resume: "Resume cleaning",
     vacuum: { start: "Start cleaning", pause: "Pause", stop: "Stop", return_to_base: "Return to dock" },
     devices: "Devices", history: "History", device: "Device", range: "Range",
@@ -138,7 +148,11 @@ export const detailsCopy = {
       apps: "TV-App", choose: "App auswählen", launch: "Öffnen",
       launching: "App wird geöffnet…", launched: "Home Assistant hat den Befehl angenommen.",
       launchFailed: "Die App konnte nicht geöffnet werden. Öffne sie mit der Fernbedienung.",
-      music: "Musik von YouTube abspielen" },
+      music: "Musik von YouTube abspielen",
+      youtube: { title: "YouTube-Link abspielen", label: "Link zum Video oder Livestream",
+        play: "Abspielen", sending: "Link wird an den Fernseher gesendet…",
+        sent: "Home Assistant hat den Link angenommen.",
+        failed: "Wiedergabe fehlgeschlagen. Prüfe den Link zum YouTube-Video oder Livestream." } },
     power: "Strom", resume: "Reinigung fortsetzen",
     vacuum: { start: "Reinigung starten", pause: "Pausieren", stop: "Anhalten", return_to_base: "Zur Ladestation" },
     devices: "Geräte", history: "Verlauf", device: "Gerät", range: "Zeitraum",

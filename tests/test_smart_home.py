@@ -544,6 +544,7 @@ def test_television_controls_only_configured_entities(smart_home_client):
         "television": {"apps": apps, "remote": remote, "music_script": "script.tv_music"},
     })
     config["devices"][-1]["television"]["app_allowlist"] = ["Netflix", "YouTube", "Missing"]
+    config["devices"][-1]["television"]["youtube_player"] = "media_player.tv_youtube"
     config_path.write_text(json.dumps(config))
     home["detail_states"] = {
         tv: {
@@ -559,7 +560,7 @@ def test_television_controls_only_configured_entities(smart_home_client):
     observed = client.get(ROOT).json()[-1]["television"]
     assert observed == {
         "volume_step": True, "muted": False, "apps": ["Netflix", "YouTube"],
-        "music": True, "remote": True,
+        "music": True, "remote": True, "youtube_link": True,
     }
 
     url = f"{ROOT}/{tv}/television"
@@ -576,6 +577,7 @@ def test_television_controls_only_configured_entities(smart_home_client):
         {"action": "volume_down"},
         {"action": "app", "option": "Netflix"},
         {"action": "music"},
+        {"action": "youtube_link", "url": "https://www.youtube.com/live/qJi_J_xg-Ro?si=test"},
         {"action": "remote", "key": "ok"},
     ):
         result = client.post(url, json=payload, headers=ORIGIN)
@@ -591,6 +593,11 @@ def test_television_controls_only_configured_entities(smart_home_client):
         ("/api/services/media_player/volume_down", {"entity_id": tv}),
         ("/api/services/select/select_option", {"entity_id": apps, "option": "Netflix"}),
         ("/api/services/script/tv_music", {}),
+        ("/api/services/media_player/play_media", {
+            "entity_id": "media_player.tv_youtube",
+            "media_content_type": "video",
+            "media_content_id": "qJi_J_xg-Ro",
+        }),
         ("/api/services/remote/send_command", {"entity_id": remote, "command": "Confirm"}),
         ("/api/services/media_player/volume_mute", {"entity_id": tv, "is_volume_muted": True}),
     ]
@@ -604,6 +611,7 @@ def test_television_controls_only_configured_entities(smart_home_client):
     home["detail_states"][remote]["state"] = "unavailable"
     assert client.get(ROOT).json()[-1]["television"] == {
         "volume_step": False, "muted": None, "apps": [], "music": True, "remote": False,
+        "youtube_link": True,
     }
     assert client.post(
         url, json={"action": "volume_up"}, headers=ORIGIN,
@@ -616,3 +624,24 @@ def test_television_controls_only_configured_entities(smart_home_client):
     failure = client.post(url, json={"action": "app", "option": "Netflix"}, headers=ORIGIN)
     assert failure.status_code == 502
     assert failure.json() == {"detail": "television_app_launch_failed"}
+
+
+@pytest.mark.parametrize(("link", "video"), [
+    ("https://youtu.be/qJi_J_xg-Ro?t=5", "qJi_J_xg-Ro"),
+    ("https://music.youtube.com/watch?v=qJi_J_xg-Ro", "qJi_J_xg-Ro"),
+    ("https://www.youtube.com/watch?v=qJi_J_xg-Ro&list=PL123", "qJi_J_xg-Ro"),
+    ("https://www.youtube.com/playlist?list=PL123", None),
+    ("https://www.youtube.com.evil.example/watch?v=qJi_J_xg-Ro", None),
+    ("https://user@www.youtube.com/watch?v=qJi_J_xg-Ro", None),
+    ("https://youtu.be/qJi_J_xg-Ro/other", None),
+    ("file://youtu.be/qJi_J_xg-Ro", None),
+    ("https://[bad", None),
+])
+def test_youtube_link_parser_accepts_only_video_links(link, video):
+    if video is not None:
+        assert smart_home.youtube_video_id(link) == video
+    else:
+        with pytest.raises(smart_home.HTTPException) as rejected:
+            smart_home.youtube_video_id(link)
+        assert rejected.value.status_code == 422
+        assert rejected.value.detail == "invalid_youtube_link"

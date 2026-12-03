@@ -108,6 +108,50 @@ export function TelevisionDetails({ television, disabled, copy, submit }: {
           <Music aria-hidden />{copy.music}
         </Button>
       )}
+      {television.youtube_link && <YouTubeLink copy={copy.youtube} disabled={disabled} submit={submit} />}
     </div>
+  );
+}
+
+
+function YouTubeLink({ copy, disabled, submit }: {
+  copy: DetailsCopy["television"]["youtube"];
+  disabled: boolean;
+  submit: (command: DeviceCommand) => Promise<boolean | undefined>;
+}) {
+  const [url, setUrl] = useState("");
+  const [status, setStatus] = useState<"sending" | "sent" | "failed">();
+  const busy = disabled || status === "sending";
+
+  return (
+    <details className="rounded-lg border border-theme p-3">
+      <summary className="cursor-pointer text-sm font-medium text-theme-primary">{copy.title}</summary>
+      <form className="mt-3 space-y-2" onSubmit={async (event) => {
+        event.preventDefault();
+        if (busy || !url.trim()) return;
+        setStatus("sending");
+        const accepted = await submit({
+          endpoint: "television", data: { action: "youtube_link", url: url.trim() },
+        });
+        setStatus(accepted ? "sent" : "failed");
+      }}>
+        <label className="block space-y-1 text-sm text-theme-secondary">
+          <span>{copy.label}</span>
+          <input type="url" required maxLength={2048} value={url} readOnly={busy}
+            autoCapitalize="off" autoCorrect="off" spellCheck={false}
+            placeholder="https://youtu.be/…"
+            className="block w-full rounded-md border border-theme bg-theme-surface px-2 py-2 text-base text-theme-primary"
+            onChange={(event) => {
+              setUrl(event.target.value);
+              setStatus(undefined);
+            }} />
+        </label>
+        <Button type="submit" variant="outline" aria-disabled={busy || !url.trim()}
+          className="min-h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-60">
+          {copy.play}
+        </Button>
+        {status && <p role="status" className="text-sm text-theme-secondary">{copy[status]}</p>}
+      </form>
+    </details>
   );
 }

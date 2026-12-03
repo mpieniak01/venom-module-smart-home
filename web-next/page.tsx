@@ -192,7 +192,8 @@ export default function SmartHomePage() {
       refreshRequest.current = null;
       setRefreshing(false);
     }
-    const reportInCard = command.endpoint === "television" && command.data.action === "app";
+    const reportInCard = command.endpoint === "television"
+      && (command.data.action === "app" || command.data.action === "youtube_link");
     setPending(device.entity_id);
     if (!reportInCard) setFeedback(undefined);
     try {

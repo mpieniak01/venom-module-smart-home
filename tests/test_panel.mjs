@@ -376,3 +376,29 @@ test("a rejected app launch keeps the choice, focus and other TV controls availa
   assert.equal(screen.getByRole("button", { name: "OK" }).disabled, false);
   assert.ok(screen.getByText("Home Assistant · online"));
 });
+
+
+test("one-off YouTube links use a separate action and leave the music shortcut intact", async (t) => {
+  t.after(cleanup);
+  const television = { volume_step: false, muted: null, apps: [], music: true, youtube_link: true };
+  const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
+  const commands = [];
+  t.mock.method(globalThis, "fetch", async (path, request) => {
+    if (path.endsWith("/devices")) return Response.json([tv]);
+    commands.push(JSON.parse(request.body));
+    return Response.json({ device: tv, accepted: true, confirmed: false });
+  });
+
+  render(createElement(SmartHomePage));
+  fireEvent.click(await screen.findByText("Odtwórz link YouTube"));
+  const linkField = screen.getByRole("textbox", { name: "Link do filmu lub transmisji" });
+  const url = "https://youtu.be/qJi_J_xg-Ro";
+  fireEvent.change(linkField, { target: { value: url } });
+  fireEvent.click(screen.getByRole("button", { name: "Odtwórz", exact: true }));
+  await screen.findByText("Home Assistant przyjął link.");
+  assert.equal(linkField.value, url);
+  fireEvent.click(screen.getByRole("button", { name: "Włącz muzykę z YouTube" }));
+  await waitFor(() => assert.deepEqual(commands, [
+    { action: "youtube_link", url }, { action: "music" },
+  ]));
+});

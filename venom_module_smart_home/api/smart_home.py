@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -25,6 +27,7 @@ InfoEntityId = Annotated[
 ]
 LightId = Annotated[str, Field(pattern=r"^light\.[a-z0-9_]+$")]
 SelectId = Annotated[str, Field(pattern=r"^select\.[a-z0-9_]+$")]
+MediaPlayerId = Annotated[str, Field(pattern=r"^media_player\.[a-z0-9_]+$")]
 RemoteId = Annotated[str, Field(pattern=r"^remote\.[a-z0-9_]+$")]
 ScriptId = Annotated[str, Field(pattern=r"^script\.[a-z0-9_]+$")]
 AppName = Annotated[str, Field(min_length=1, max_length=100)]
@@ -73,6 +76,7 @@ class TelevisionConfig(BaseModel):
     apps: SelectId | None = None
     app_allowlist: list[AppName] | None = Field(default=None, max_length=100)
     music_script: ScriptId | None = None
+    youtube_player: MediaPlayerId | None = None
 
 
 class DeviceConfig(BaseModel):
@@ -160,6 +164,7 @@ class TelevisionState(BaseModel):
     muted: bool | None = None
     apps: list[str] = Field(default_factory=list)
     music: bool = False
+    youtube_link: bool = False
 
 
 class DeviceState(BaseModel):
@@ -265,6 +270,11 @@ class RemoteCommand(TelevisionCommand):
 
 class MusicCommand(TelevisionCommand):
     action: Literal["music"]
+
+
+class YouTubeLinkCommand(TelevisionCommand):
+    action: Literal["youtube_link"]
+    url: Annotated[str, Field(min_length=1, max_length=2048)]
 
 
 class PowerResult(BaseModel):
@@ -464,6 +474,7 @@ async def read_television(
         muted=muted if features & 8 and isinstance(muted, bool) else None,
         apps=apps,
         music=television.music_script is not None,
+        youtube_link=television.youtube_player is not None,
     )
 
 
@@ -643,11 +654,35 @@ async def set_light(
         )
 
 
+def youtube_video_id(url: str) -> str:
+    """Extract a video ID without fetching the submitted URL."""
+    try:
+        link = urlsplit(url.strip())
+    except ValueError as exc:
+        raise HTTPException(422, detail="invalid_youtube_link") from exc
+    if link.scheme not in {"http", "https"}:
+        raise HTTPException(422, detail="invalid_youtube_link")
+    host = link.netloc.lower()
+    parts = link.path.strip("/").split("/")
+    candidate = ""
+    if host == "youtu.be" and len(parts) == 1:
+        candidate = parts[0]
+    elif host in {"www.youtube.com", "youtube.com", "m.youtube.com", "music.youtube.com"}:
+        if parts == ["watch"]:
+            candidate = parse_qs(link.query).get("v", [""])[0]
+        elif len(parts) == 2 and parts[0] in {"live", "shorts", "embed"}:
+            candidate = parts[1]
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{11}", candidate):
+        raise HTTPException(422, detail="invalid_youtube_link")
+    return candidate
+
+
 @router.post("/devices/{entity_id}/television")
 async def control_television(
     entity_id: EntityId,
     request: Annotated[
-        VolumeCommand | MuteCommand | AppCommand | MusicCommand | RemoteCommand,
+        VolumeCommand | MuteCommand | AppCommand | MusicCommand
+        | RemoteCommand | YouTubeLinkCommand,
         Field(discriminator="action"),
     ],
 ) -> PowerResult:
@@ -678,13 +713,23 @@ async def control_television(
         elif isinstance(request, MusicCommand) and settings.music_script:
             service = f"script/{settings.music_script.partition('.')[2]}"
             data = {}
+        elif isinstance(request, YouTubeLinkCommand) and settings.youtube_player:
+            service = "media_player/play_media"
+            data = {
+                "entity_id": settings.youtube_player,
+                "media_content_type": "video",
+                "media_content_id": youtube_video_id(request.url),
+            }
         else:
             raise HTTPException(422, detail="television_action_unsupported")
         try:
             await query(client, "POST", f"services/{service}", json=data, timeout=30.0)
         except HTTPException as exc:
-            if isinstance(request, AppCommand) and exc.detail == "home_assistant_error":
-                raise HTTPException(502, detail="television_app_launch_failed") from exc
+            if exc.detail == "home_assistant_error":
+                if isinstance(request, AppCommand):
+                    raise HTTPException(502, detail="television_app_launch_failed") from exc
+                if isinstance(request, YouTubeLinkCommand):
+                    raise HTTPException(502, detail="television_youtube_play_failed") from exc
             raise
         if isinstance(request, MuteCommand):
             result = await confirm(

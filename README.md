@@ -93,7 +93,9 @@ Zakładka **Sceny** korzysta z jawnych wpisów w `scenes`. Każdy wpis ma nazwę
 
 Dodaj kartę telewizora przez encję `media_player` z jawnym obiektem `television`.
 `apps` wskazuje selektor aplikacji w Home Assistant, a `music_script` skrypt Home Assistant
-odtwarzający zapisany link. Pole `remote` wskazuje encję pilota udostępnioną przez Home Assistant.
+odtwarzający zapisany link. `youtube_player` wskazuje encję odtwarzacza YouTube on TV.
+Udostępnia osobną opcję jednorazowego odtwarzania wklejonego linku do filmu lub
+transmisji. Link do całej playlisty nie jest obsługiwany. Pole `remote` wskazuje encję pilota udostępnioną przez Home Assistant.
 Pola są opcjonalne. `app_allowlist` ogranicza udostępniane aplikacje do podanych nazw
 w ustalonej kolejności. Jedna lub dwie dostępne pozycje mają osobne przyciski.
 Pilot udostępnia strzałki, OK, Wstecz i Home. Gdy
@@ -110,7 +112,8 @@ uruchamiania aplikacji sama odpowiedź nie określa stanu widocznego na telewizo
     "remote": "remote.55pml9019_12",
     "apps": "select.philips_titan_os_aplikacje_aplikacja",
     "app_allowlist": ["Netflix", "YouTube"],
-    "music_script": "script.philips_titan_youtube_music"
+    "music_script": "script.philips_titan_youtube_music",
+    "youtube_player": "media_player.youtube_on_55pml9019_12"
   }
 }
 ```
