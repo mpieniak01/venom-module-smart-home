@@ -233,6 +233,26 @@ export default function SmartHomePage() {
 
   return (
     <section aria-labelledby="smart-home-heading" className="space-y-3 sm:space-y-6 sm:p-8">
+      <style>{`
+        @media (width < 64rem) {
+          [data-smart-home-device-heading] {
+            flex-direction: row-reverse;
+            flex-wrap: nowrap;
+          }
+          [data-smart-home-device-actions] {
+            flex: 0 0 auto;
+            flex-direction: row-reverse;
+          }
+          [data-smart-home-device-heading] h2,
+          [data-smart-home-device-heading] h2 button {
+            text-align: right;
+          }
+          [data-smart-home-range-label] {
+            flex-direction: row-reverse;
+            justify-content: flex-end;
+          }
+        }
+      `}</style>
       <header className="flex items-center justify-between gap-2 sm:gap-4">
         <h1 id="smart-home-heading" className="text-2xl font-semibold text-theme-primary sm:text-3xl">Smart Home</h1>
         <Button type="button" variant="outline" aria-label={copy.refresh} className="h-11" onClick={() => {
@@ -300,7 +320,7 @@ export default function SmartHomePage() {
               className="glass-panel flex items-start rounded-2xl p-3 sm:min-h-36 sm:p-5">
               <div className="min-w-0 flex-1 space-y-2 sm:space-y-3">
                 <header className="space-y-1">
-                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <div data-smart-home-device-heading className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                     <DeviceInfo device={device} devices={devices} copy={details} language={language} states={copy.states}
                       icon={<Icon className={!issue && device.state === "on" ? "h-5 w-5 shrink-0 text-amber-400" : "h-5 w-5 shrink-0 text-theme-muted"} aria-hidden />}
                       onHistory={() => {
@@ -308,7 +328,7 @@ export default function SmartHomePage() {
                         setTab("history");
                         window.setTimeout(() => tabsRef.current[1]?.focus(), 0);
                       }} />
-                    <div className="flex items-center gap-2">
+                    <div data-smart-home-device-actions className="flex items-center gap-2">
                       {device.power_control && (
                         <Switch checked={!issue && device.state === "on"} aria-label={device.name + " · " + (camera ? details.cameraStatus : details.power)}
                           disabled={controlDisabled || !powerAvailable}

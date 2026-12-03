@@ -148,7 +148,7 @@ test("keeps slider input live while a command is pending and sends the latest se
 });
 
 
-test("opens one device's controls and reserves touch slider changes for horizontal drags", async (t) => {
+test("opens one device's controls and adjusts relative to a horizontal drag from either side", async (t) => {
   t.after(cleanup);
   const lamp = {
     entity_id: "light.test", name: "Lampa", state: "on", power_control: true,
@@ -179,7 +179,7 @@ test("opens one device's controls and reserves touch slider changes for horizont
   fireEvent.click(controls);
 
   const slider = within(panel).getByRole("slider", { name: "Lampa · Jasność" });
-  t.mock.method(slider, "getBoundingClientRect", () => ({ left: 0, width: 220 }));
+  t.mock.method(slider, "getBoundingClientRect", () => ({ width: 220 }));
   function touch(type, x, y) {
     const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
     Object.defineProperties(event, {
@@ -198,11 +198,18 @@ test("opens one device's controls and reserves touch slider changes for horizont
   assert.equal(slider.value, "255");
   assert.deepEqual(sent, []);
 
-  touch("pointerdown", 50, 20);
-  touch("pointermove", 110, 22);
-  touch("pointerup", 110, 22);
-  assert.equal(slider.value, "128");
-  await waitFor(() => assert.deepEqual(sent, [128]));
+  // At maximum brightness the thumb is on the right, but the drag starts on the left.
+  touch("pointerdown", 92, 20);
+  touch("pointermove", 32, 22);
+  touch("pointerup", 32, 22);
+  assert.equal(slider.value, "179");
+  await waitFor(() => assert.deepEqual(sent, [179]));
+
+  touch("pointerdown", 24, 20);
+  touch("pointermove", 52, 22);
+  touch("pointerup", 52, 22);
+  assert.equal(slider.value, "215");
+  await waitFor(() => assert.deepEqual(sent, [179, 215]));
 });
 
 

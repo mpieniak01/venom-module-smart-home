@@ -18,7 +18,7 @@ Panel odświeża stany po zdarzeniach Home Assistanta przekazywanych przez backe
 
 ## Urządzenia i historia
 
-Na telefonie główne akcje są przy nazwie urządzenia. Strzałka rozwija sterowanie jednej karty naraz. Suwaki regulujesz poziomym przeciągnięciem. Pionowy gest nad suwakiem przewija listę.
+Na telefonie główne akcje są po lewej stronie karty, a nazwa otwiera szczegóły po prawej. Strzałka rozwija sterowanie jednej karty naraz. Poziome przeciągnięcie od dowolnego miejsca na suwaku zmienia obecną wartość o wielkość ruchu. Pionowy gest nad suwakiem przewija listę.
 
 - **Urządzenia** pokazują stan i szczegóły dostępne w Home Assistancie. Przełącznik zasilania obok nazwy jest zielony, gdy urządzenie działa, i szary, gdy jest wyłączone. Na włączonym świetle ustaw jasność, wybierz próbkę RGB albo zmień temperaturę barwową. Panel reaguje od razu. W trakcie wysyłania polecenia można dalej regulować światło, a włącznik zachowuje kolor stanu zasilania. Po odpowiedzi panel wysyła najnowszą oczekującą wartość. Jasność używa skali Home Assistanta od 1 do 255 i pokazuje 100% po odczycie 255. Dla grupy z `brightness_members` panel pokazuje odczyty poszczególnych żarówek.
 - Na karcie **Oczyszczacz powietrza** można zmienić tryb oraz odczytać PM2.5, procent życia filtra, czas użycia i pozostałe dni. Lista trybów zależy od urządzenia. Wartość 0% to odczyt czujnika.

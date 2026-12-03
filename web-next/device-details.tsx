@@ -11,7 +11,7 @@ type Submit = (command: DeviceCommand) => Promise<boolean | undefined>;
 type LightDraft = { setting: LightSetting; sendAfter: number };
 const colorPresets = ["#ffffff", "#ffae6c", "#ef4444", "#22c55e", "#3b82f6", "#a855f7"];
 
-type TouchGesture = { id: number; x: number; y: number; axis?: "x" | "y" };
+type TouchGesture = { id: number; x: number; y: number; startValue: number; axis?: "x" | "y" };
 const gestureThreshold = 8;
 const thumbRadius = 10;
 
@@ -25,7 +25,7 @@ function RangeField({ icon, label, name, value, display, min, max, gradient, onC
   function startTouch(event: PointerEvent<HTMLInputElement>) {
     if (event.pointerType !== "touch" || !event.isPrimary) return;
     event.preventDefault();
-    touch.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    touch.current = { id: event.pointerId, x: event.clientX, y: event.clientY, startValue: value };
   }
 
   function moveTouch(event: PointerEvent<HTMLInputElement>) {
@@ -39,9 +39,10 @@ function RangeField({ icon, label, name, value, display, min, max, gradient, onC
     }
     if (gesture.axis !== "x") return;
 
-    const { left, width } = event.currentTarget.getBoundingClientRect();
-    const relative = (event.clientX - left - thumbRadius) / Math.max(1, width - 2 * thumbRadius);
-    const level = Math.round(min + Math.min(Math.max(relative, 0), 1) * (max - min));
+    const { width } = event.currentTarget.getBoundingClientRect();
+    const distance = event.clientX - gesture.x;
+    const trackWidth = Math.max(1, width - 2 * thumbRadius);
+    const level = Math.min(max, Math.max(min, Math.round(gesture.startValue + distance * (max - min) / trackWidth)));
     if (level !== value) onChange(level);
   }
 
@@ -51,7 +52,7 @@ function RangeField({ icon, label, name, value, display, min, max, gradient, onC
 
   return (
     <div className="block">
-      <span className="flex items-center justify-between gap-2 text-sm text-theme-secondary">
+      <span data-smart-home-range-label className="flex items-center justify-between gap-2 text-sm text-theme-secondary">
         <span className="flex items-center gap-2">{icon}{label}</span>
         <span className="whitespace-nowrap font-medium tabular-nums text-theme-primary">{display}</span>
       </span>
