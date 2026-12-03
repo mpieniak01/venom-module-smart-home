@@ -1,0 +1,521 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from venom_core.api import transport_access
+
+from venom_module_smart_home.api import smart_home
+
+LIGHT = "light.lampka"
+VACUUM = "vacuum.robot"
+ROOT = "/api/v1/smart-home/devices"
+ORIGIN = {"Origin": "http://localhost:3300"}
+
+
+@pytest.fixture
+def smart_home_client(tmp_path, monkeypatch):
+    (tmp_path / "smart-home.token").write_text("test-token")
+    (tmp_path / "smart-home.json").write_text(json.dumps({"devices": [
+        {"entity_id": LIGHT, "name": "Lampka", "power_control": True},
+        {"entity_id": VACUUM, "name": "Odkurzacz"},
+        {"entity_id": "switch.purifier", "name": "Oczyszczacz", "power_control": True,
+         "purifier": {"mode": "select.purifier",
+                      "sensors": {"filter_life": "sensor.purifier_filter"}}},
+    ]}))
+    monkeypatch.setattr(smart_home, "CONFIG_DIR", tmp_path)
+
+    home = {"state": "off", "commands": [], "confirm": True, "mode": "Manual"}
+
+    def handle(request):
+        assert request.headers["Authorization"] == "Bearer test-token"
+        if home.get("error"):
+            return httpx.Response(home["error"])
+        if "/history/period/" in request.url.path:
+            home["history_request"] = request.url.path, dict(request.url.params)
+            return httpx.Response(200, json=home.get("history", []))
+        if request.method == "POST":
+            home["commands"].append((request.url.path, json.loads(request.content)))
+            if home["confirm"]:
+                data = json.loads(request.content)
+                if "/services/vacuum/" in request.url.path:
+                    action = request.url.path.split("/")[-1]
+                    home["vacuum_state"] = {
+                        "start": "cleaning", "pause": "paused",
+                        "stop": "idle", "return_to_base": "returning",
+                    }[action]
+                elif data.get("entity_id") == "switch.outlet":
+                    home["outlet_state"] = request.url.path.split("_")[-1]
+                elif data.get("entity_id") == "select.vacuum":
+                    home["detail_states"]["select.vacuum"]["state"] = data["option"]
+                elif request.url.path.endswith("select_option"):
+                    home["mode"] = data["option"]
+                else:
+                    home["state"] = request.url.path.removesuffix("/").split("_")[-1]
+                    attrs = home.setdefault("light_attributes", {})
+                    if "brightness_pct" in data:
+                        attrs["brightness"] = round(data["brightness_pct"] * 255 / 100)
+                    for key in ["brightness", "rgb_color", "color_temp_kelvin", "effect"]:
+                        if key in data:
+                            attrs[key] = data[key]
+            return httpx.Response(200, json=[])
+        if request.url.path.endswith(VACUUM) and "vacuum_state" in home:
+            return httpx.Response(200, json={
+                "state": home["vacuum_state"],
+                "attributes": {"supported_features": home["vacuum_features"]},
+            })
+        if request.url.path.endswith("switch.outlet"):
+            return httpx.Response(200, json={"state": home.get("outlet_state", "off")})
+        extra_state = home.get("detail_states", {}).get(request.url.path.split("/")[-1])
+        if extra_state is not None:
+            return httpx.Response(200, json=extra_state)
+        if request.url.path.endswith(LIGHT):
+            return httpx.Response(200, json={
+                "state": home["state"], "attributes": home.get("light_attributes", {}),
+            })
+        if request.url.path.endswith("switch.purifier"):
+            return httpx.Response(200, json={"state": "on"})
+        if request.url.path.endswith("select.purifier"):
+            return httpx.Response(200, json={
+                "state": home["mode"], "attributes": {"options": ["Auto", "Manual"]},
+            })
+        if request.url.path.endswith("sensor.purifier_filter"):
+            return httpx.Response(200, json={
+                "state": "0", "attributes": {"unit_of_measurement": "%"},
+            })
+        return httpx.Response(404)
+
+    monkeypatch.setattr(
+        smart_home,
+        "home_assistant_client",
+        lambda token: httpx.AsyncClient(
+            base_url="http://127.0.0.1:8123/api/",
+            headers={"Authorization": f"Bearer {token}"},
+            transport=httpx.MockTransport(handle),
+        ),
+    )
+    app = FastAPI()
+    app.add_middleware(transport_access.TransportAccessMiddleware)
+    app.include_router(smart_home.router)
+    with TestClient(app, base_url="http://localhost:3300", client=("127.0.0.1", 1)) as client:
+        yield client, home
+
+
+def test_reports_live_state_and_missing_entity(smart_home_client):
+    client, _ = smart_home_client
+    response = client.get(ROOT)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert [device["state"] for device in response.json()] == ["off", "unavailable", "on"]
+
+
+def test_only_configured_light_can_change_state(smart_home_client):
+    client, home = smart_home_client
+    url = f"{ROOT}/{LIGHT}/power"
+    assert client.post(url, json={"state": "on"}).status_code == 403
+    vacuum = client.post(f"{ROOT}/{VACUUM}/power", headers=ORIGIN, json={"state": "on"})
+    assert vacuum.status_code == 403
+    unknown = client.post(f"{ROOT}/light.other/power", headers=ORIGIN, json={"state": "on"})
+    assert unknown.status_code == 404
+
+    for state in ("on", "on", "off"):
+        result = client.post(url, headers=ORIGIN, json={"state": state})
+        assert result.status_code == 200
+        assert result.json()["confirmed"] is True
+        assert result.json()["device"]["state"] == state
+    assert home["commands"] == [
+        ("/api/services/light/turn_on", {"entity_id": LIGHT}),
+        ("/api/services/light/turn_off", {"entity_id": LIGHT}),
+    ]
+
+
+def test_unconfirmed_command_returns_observed_state(smart_home_client):
+    client, home = smart_home_client
+    home["confirm"] = False
+    result = client.post(f"{ROOT}/{LIGHT}/power", headers=ORIGIN, json={"state": "on"})
+    assert result.status_code == 200
+    assert result.json()["confirmed"] is False
+    assert result.json()["device"]["state"] == "off"
+
+
+def test_rejected_backend_credentials_are_not_exposed(smart_home_client):
+    client, home = smart_home_client
+    home["error"] = 401
+    result = client.get(ROOT)
+    assert result.status_code == 502
+    assert result.json() == {"detail": "home_assistant_auth"}
+
+
+
+def test_light_features_validation_and_commands(smart_home_client):
+    client, home = smart_home_client
+    home["light_attributes"] = {
+        "supported_color_modes": ["rgb", "color_temp"],
+        "brightness": 128,
+        "min_color_temp_kelvin": 1700,
+        "max_color_temp_kelvin": 6500,
+    }
+    details = client.get(ROOT).json()[0]["light"]
+    assert details["brightness_pct"] == 50
+    assert details["rgb_supported"] is True
+    assert details["max_kelvin"] == 6500
+
+    url = f"{ROOT}/{LIGHT}/light"
+    response = client.post(url, headers=ORIGIN, json={"kind": "rgb", "value": [20, 40, 60]})
+    assert response.status_code == 409
+    home["state"] = "on"
+    for payload in [
+        {"kind": "temperature", "value": 7000},
+        {"kind": "brightness", "value": 0},
+        {"kind": "rgb", "value": [10, 300, 10]},
+        {"kind": "rgb", "value": [10, 30, 10], "kelvin": 3000},
+    ]:
+        assert client.post(url, headers=ORIGIN, json=payload).status_code == 422
+    assert home["commands"] == []
+
+    for kind, value, key in [
+        ("rgb", [20, 40, 60], "rgb_color"),
+        ("brightness", 30, "brightness_pct"),
+        ("temperature", 4000, "color_temp_kelvin"),
+    ]:
+        response = client.post(url, headers=ORIGIN, json={"kind": kind, "value": value})
+        assert response.status_code == 200
+        assert response.json()["confirmed"] is True
+        assert home["commands"][-1] == ("/api/services/light/turn_on", {
+            "entity_id": LIGHT, key: value,
+        })
+
+    assert client.post(
+        f"{ROOT}/{VACUUM}/light", headers=ORIGIN, json={"kind": "brightness", "value": 30},
+    ).status_code == 403
+
+
+def test_purifier_uses_configured_mode_and_reports_zero_filter(smart_home_client):
+    client, home = smart_home_client
+    data = client.get(ROOT).json()[2]["purifier"]
+    assert data["measurements"]["filter_life"] == {"state": "0", "unit": "%"}
+    assert data["mode"] == "Manual"
+    url = f"{ROOT}/switch.purifier/purifier-mode"
+    assert client.post(url, headers=ORIGIN, json={"mode": "bad"}).status_code == 422
+    response = client.post(url, headers=ORIGIN, json={"mode": "Auto"})
+    assert response.json()["confirmed"] is True
+    assert response.json()["device"]["purifier"]["mode"] == "Auto"
+    assert home["commands"][-1] == (
+        "/api/services/select/select_option", {"entity_id": "select.purifier", "option": "Auto"},
+    )
+    assert client.post(
+        f"{ROOT}/{LIGHT}/purifier-mode", headers=ORIGIN, json={"mode": "Auto"},
+    ).status_code == 403
+
+
+def test_history_filters_and_keeps_stable_series_names(smart_home_client):
+    client, home = smart_home_client
+    date = "2026-12-03T17:00:00+00:00"
+    home["history"] = [
+        [{"entity_id": "sensor.purifier_filter", "last_changed": date, "state": "0"},
+         {"last_changed": date, "state": "1"}],
+        [{"entity_id": LIGHT, "last_changed": date, "state": "on"}],
+    ]
+    url = "/api/v1/smart-home/history"
+    response = client.get(url, params={"device_id": "switch.purifier", "range": "7d"})
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert [item["kind"] for item in response.json()] == ["filter_life"]
+    assert len(response.json()[0]["points"]) == 2
+
+    path, query_params = home["history_request"]
+    assert query_params["filter_entity_id"] == (
+        "switch.purifier,select.purifier,sensor.purifier_filter"
+    )
+    start = datetime.fromisoformat(path.rsplit("/", 1)[-1])
+    end = datetime.fromisoformat(query_params["end_time"])
+    assert end - start == timedelta(days=7)
+    assert query_params["skip_initial_state"] == "true"
+
+    assert client.get(url, params={"device_id": "light.other"}).status_code == 404
+    assert client.get(url, params={"device_id": LIGHT, "range": "30d"}).status_code == 422
+    home["history"] = []
+    assert client.get(url, params={"device_id": LIGHT}).json() == []
+    home["error"] = 503
+    assert client.get(url, params={"device_id": LIGHT}).status_code == 502
+
+
+def test_raw_brightness_requires_exact_maximum(smart_home_client):
+    client, home = smart_home_client
+    home["state"] = "on"
+    home["light_attributes"] = {"supported_color_modes": ["brightness"], "brightness": 254}
+    light = client.get(ROOT).json()[0]["light"]
+    assert light["brightness"] == 254
+    assert light["brightness_pct"] == 99
+
+    url = f"{ROOT}/{LIGHT}/light"
+    home["confirm"] = False
+    pending = client.post(url, headers=ORIGIN, json={"kind": "brightness_raw", "value": 255})
+    assert pending.status_code == 200
+    assert pending.json()["confirmed"] is False
+    home["confirm"] = True
+    maximum = client.post(url, headers=ORIGIN, json={"kind": "brightness_raw", "value": 255})
+    assert maximum.json()["confirmed"] is True
+    assert maximum.json()["device"]["light"]["brightness_pct"] == 100
+    assert home["commands"][-1][1] == {"entity_id": LIGHT, "brightness": 255}
+
+
+def test_group_reported_maximum_requires_maximum_on_each_member(smart_home_client, monkeypatch):
+    client, home = smart_home_client
+    config_file = smart_home.CONFIG_DIR / "smart-home.json"
+    config = json.loads(config_file.read_text())
+    config["devices"][0]["brightness_members"] = ["light.other_member"]
+    config_file.write_text(json.dumps(config))
+    home["state"] = "on"
+    home["light_attributes"] = {"supported_color_modes": ["brightness"], "brightness": 255}
+    entity_reader = smart_home.read_entity
+
+    async def read_entity(client, entity):
+        if entity == "light.other_member":
+            return "on", {"brightness": 186}
+        return await entity_reader(client, entity)
+
+    monkeypatch.setattr(smart_home, "read_entity", read_entity)
+    light = client.get(ROOT).json()[0]["light"]
+    assert light["member_brightness"] == {"light.other_member": 186}
+    result = client.post(f"{ROOT}/{LIGHT}/light", headers=ORIGIN,
+                         json={"kind": "brightness_raw", "value": 255})
+    assert result.status_code == 200
+    assert result.json()["confirmed"] is False
+
+
+def test_outlet_uses_switch_services(smart_home_client):
+    client, home = smart_home_client
+    path = smart_home.CONFIG_DIR / "smart-home.json"
+    config = json.loads(path.read_text())
+    config["devices"].append({
+        "entity_id": "switch.outlet", "name": "Outlet", "power_control": True,
+    })
+    path.write_text(json.dumps(config))
+    url = f"{ROOT}/switch.outlet/power"
+    for state in ("on", "off"):
+        result = client.post(url, headers=ORIGIN, json={"state": state})
+        assert result.status_code == 200
+        assert result.json()["confirmed"] is True
+        assert home["commands"][-1] == (
+            f"/api/services/switch/turn_{state}", {"entity_id": "switch.outlet"},
+        )
+
+
+def test_vacuum_uses_supported_actions_in_the_current_state(smart_home_client):
+    client, home = smart_home_client
+    url = f"{ROOT}/{VACUUM}/vacuum"
+    assert client.post(url, headers=ORIGIN, json={"action": "start"}).status_code == 403
+    path = smart_home.CONFIG_DIR / "smart-home.json"
+    config = json.loads(path.read_text())
+    config["devices"][1]["vacuum_control"] = True
+    path.write_text(json.dumps(config))
+    home["vacuum_state"] = "docked"
+    home["vacuum_features"] = 8192 | 4 | 8 | 16
+    assert client.get(ROOT).json()[1]["vacuum_actions"] == ["start"]
+    assert client.post(url, headers=ORIGIN, json={"action": "stop"}).status_code == 422
+    assert client.post(url, json={"action": "start"}).status_code == 403
+    assert client.post(url, headers=ORIGIN, json={"action": "send_command"}).status_code == 422
+    assert home["commands"] == []
+
+    for action, state in (("start", "cleaning"), ("pause", "paused"), ("start", "cleaning"),
+                          ("stop", "idle"), ("return_to_base", "returning")):
+        result = client.post(url, headers=ORIGIN, json={"action": action})
+        assert result.status_code == 200
+        assert result.json()["device"]["state"] == state
+        assert result.json()["confirmed"] is True
+        assert home["commands"][-1] == (f"/api/services/vacuum/{action}", {"entity_id": VACUUM})
+
+    home["vacuum_state"] = "cleaning"
+    home["vacuum_features"] = 8
+    assert client.get(ROOT).json()[1]["vacuum_actions"] == ["stop"]
+    assert client.post(url, headers=ORIGIN, json={"action": "pause"}).status_code == 422
+    home["vacuum_state"] = "unavailable"
+    assert client.post(url, headers=ORIGIN, json={"action": "stop"}).status_code == 409
+
+
+def test_device_details_only_return_configured_readings(smart_home_client):
+    client, home = smart_home_client
+    path = smart_home.CONFIG_DIR / "smart-home.json"
+    config = json.loads(path.read_text())
+    config["devices"][0]["details"] = [
+        {"entity_id": "sensor.power", "name": "Power"},
+        {"entity_id": "sensor.missing", "name": "Missing"},
+    ]
+    path.write_text(json.dumps(config))
+    home["detail_states"] = {
+        LIGHT: {"state": "on", "last_changed": "2026-12-03T08:30:00+00:00",
+                "attributes": {"color_mode": "rgb", "effect": "Color", "private": "ignored"}},
+        "sensor.power": {"state": "0", "attributes": {"unit_of_measurement": "W"}},
+        "sensor.hidden": {"state": "5", "attributes": {"unit_of_measurement": "W"}},
+    }
+
+    response = client.get(f"{ROOT}/{LIGHT}/details")
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {
+        "state": "on", "last_changed": "2026-12-03T08:30:00+00:00", "last_updated": None,
+        "color_mode": "rgb", "effect": "Color",
+        "readings": [
+            {"entity_id": "sensor.power", "name": "Power", "state": "0", "unit": "W"},
+            {"entity_id": "sensor.missing", "name": "Missing",
+             "state": "unavailable", "unit": None},
+        ],
+    }
+    assert client.get(f"{ROOT}/light.other/details").status_code == 404
+    assert client.get(f"{ROOT}/sensor.hidden/details").status_code == 422
+
+
+def test_history_adds_allowlisted_readings_events_and_daily_energy(smart_home_client, monkeypatch):
+    client, home = smart_home_client
+    path = smart_home.CONFIG_DIR / "smart-home.json"
+    config = json.loads(path.read_text())
+    config["devices"][0].update(
+        energy_sensor="sensor.energy",
+        details=[
+            {"entity_id": "event.motion", "name": "Motion", "history": True},
+            {"entity_id": "sensor.power", "name": "Power", "history": True, "chart": True,
+             "unit": "W"},
+            {"entity_id": "sensor.hidden", "name": "Only in details"},
+        ],
+    )
+    path.write_text(json.dumps(config))
+    event = datetime.now(timezone.utc) - timedelta(minutes=10)
+    stale = (event - timedelta(days=2)).isoformat()
+    stamp = event.isoformat()
+    home["history"] = [
+        [{"entity_id": "event.motion", "last_changed": stamp, "state": stamp},
+         {"last_changed": stamp, "state": stamp}, {"last_changed": stamp, "state": stale},
+         {"last_changed": stamp, "state": "unknown"}],
+        [{"entity_id": "sensor.power", "last_changed": stamp, "state": "12"}],
+        [{"entity_id": "sensor.hidden", "last_changed": stamp, "state": "99"}],
+    ]
+
+    async def statistics(token, entity, start, end):
+        assert token == "test-token" and entity == "sensor.energy"
+        assert start < event < end
+        return [{"start": int(event.timestamp() * 1000), "change": 0}, {"change": None}]
+
+    monkeypatch.setattr(smart_home, "daily_energy", statistics)
+    response = client.get("/api/v1/smart-home/history", params={"device_id": LIGHT})
+    assert response.status_code == 200
+    motion, power, energy = response.json()
+    assert motion["kind"] == "event" and len(motion["points"]) == 1
+    assert motion["points"][0]["state"] == "detected"
+    assert power["chart"] and power["unit"] == "W" and power["label"] == "Power"
+    assert energy["unit"] == "kWh" and energy["points"][0]["state"] == "0"
+    assert "sensor.hidden" not in home["history_request"][1]["filter_entity_id"]
+
+
+def test_controls_only_effects_and_vacuum_modes_reported_by_home_assistant(smart_home_client):
+    client, home = smart_home_client
+    home["state"] = "on"
+    home["light_attributes"] = {"supported_color_modes": ["rgb"], "effect_list": ["Color", "Day"]}
+    result = client.post(f"{ROOT}/{LIGHT}/light", headers=ORIGIN,
+                         json={"kind": "effect", "value": "Day"})
+    assert result.status_code == 200 and result.json()["confirmed"]
+    invalid = client.post(f"{ROOT}/{LIGHT}/light", headers=ORIGIN,
+                          json={"kind": "effect", "value": "Other"})
+    assert invalid.status_code == 422
+
+    path = smart_home.CONFIG_DIR / "smart-home.json"
+    config = json.loads(path.read_text())
+    config["devices"][1].update(vacuum_control=True, vacuum_mode="select.vacuum")
+    path.write_text(json.dumps(config))
+    home["vacuum_state"] = "docked"
+    home["vacuum_features"] = 8192
+    home["detail_states"] = {
+        "select.vacuum": {"state": "Vacuuming", "attributes": {"options": ["Vacuuming", "Mopping"]}}
+    }
+    url = f"{ROOT}/{VACUUM}/vacuum-mode"
+    assert client.post(url, headers=ORIGIN, json={"mode": "Unknown"}).status_code == 422
+    result = client.post(url, headers=ORIGIN, json={"mode": "Mopping"})
+    assert result.status_code == 200 and result.json()["confirmed"]
+    home["vacuum_state"] = "cleaning"
+    assert client.post(url, headers=ORIGIN, json={"mode": "Vacuuming"}).status_code == 409
+    assert home["commands"][-1] == (
+        "/api/services/select/select_option", {"entity_id": "select.vacuum", "option": "Mopping"},
+    )
+
+
+def test_lists_and_activates_only_configured_scenes(smart_home_client):
+    client, home = smart_home_client
+    home["confirm"] = False
+    home["detail_states"] = {"scene.native": {"state": "unknown"}}
+    path = smart_home.CONFIG_DIR / "smart-home.json"
+    config = json.loads(path.read_text())
+    config["scenes"] = {
+        "native": {"name": "Native", "entity_id": "scene.native"},
+        "evening": {"name": "Evening", "lights": {LIGHT: {"state": "on", "brightness": 64}}},
+        "outside": {"name": "Outside", "lights": {"light.other": {"state": "on"}}},
+    }
+    path.write_text(json.dumps(config))
+    url = "/api/v1/smart-home/scenes"
+    assert [item["available"] for item in client.get(url).json()] == [True, True, False]
+    assert client.post(url + "/missing/activate", headers=ORIGIN).status_code == 404
+    assert client.post(url + "/outside/activate", headers=ORIGIN).status_code == 403
+    assert client.post(url + "/native/activate").status_code == 403
+    for name in ("evening", "native"):
+        assert client.post(url + f"/{name}/activate", headers=ORIGIN).json() == {"accepted": True}
+    assert home["commands"] == [
+        ("/api/services/scene/apply", {"entities": {LIGHT: {"state": "on", "brightness": 64}}}),
+        ("/api/services/scene/turn_on", {"entity_id": "scene.native"}),
+    ]
+
+
+def test_live_stream_subscribes_only_to_configured_entities(smart_home_client, monkeypatch):
+    client, _ = smart_home_client
+    async def changes(token, ids):
+        assert token == "test-token"
+        assert LIGHT in ids and "select.purifier" in ids and "sensor.purifier_filter" in ids
+        assert "light.other" not in ids
+        yield "event: ready\ndata: {}\n\n"
+        yield "event: change\ndata: {}\n\n"
+
+    monkeypatch.setattr(smart_home, "state_changes", changes)
+    response = client.get("/api/v1/smart-home/events")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert "event: change" in response.text
+
+
+def test_trusted_lan_access_requires_verified_proxy_and_same_origin(smart_home_client, monkeypatch):
+    client, home = smart_home_client
+    host = "192.168.10.44:3300"
+    origin = f"http://{host}"
+    operator_settings = SimpleNamespace(
+        VENOM_OPERATOR_ACCESS="trusted_lan",
+        VENOM_LAN_ORIGINS=f"{origin},http://localhost:3300",
+    )
+    monkeypatch.setattr(transport_access, "SETTINGS", operator_settings)
+    headers = {
+        "Host": host, "X-Venom-Proxy": "1", "X-Venom-Shared-Entry": "1",
+        "X-Venom-Client-Address": "192.168.10.81",
+    }
+    power = f"{ROOT}/{LIGHT}/power"
+    assert client.get(ROOT, headers=headers).status_code == 200
+    assert client.get(ROOT, headers={**headers, "Host": "other.test:3300"}).status_code == 403
+    assert client.get(ROOT, headers={**headers, "Origin": "http://other.test"}).status_code == 403
+    assert client.post(power, headers=headers, json={"state": "on"}).status_code == 403
+    cross_origin = client.post(power, headers={**headers, **ORIGIN}, json={"state": "on"})
+    assert cross_origin.json() == {"detail": "same_origin_required"}
+    assert home["commands"] == []
+
+    result = client.post(power, headers={**headers, "Origin": origin}, json={"state": "on"})
+    assert result.status_code == 200 and result.json()["confirmed"]
+    assert home["commands"] == [("/api/services/light/turn_on", {"entity_id": LIGHT})]
+
+    with TestClient(client.app, base_url=origin, client=("192.168.10.81", 1)) as direct:
+        response = direct.get(ROOT, headers=headers)
+    assert response.status_code == 403
+    assert response.json()["detail"] == {"reason_code": "OPERATOR_ACCESS_DENIED"}
+
+    operator_settings.VENOM_OPERATOR_ACCESS = "secure"
+    assert client.get(ROOT, headers=headers).status_code == 403
+    assert client.get(ROOT, headers={"Host": "outside.test"}).status_code == 403
+    assert client.get(ROOT).status_code == 200

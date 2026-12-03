@@ -1,437 +1,336 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
-import type { ReactNode } from "react";
+import { Camera, CheckCircle2, Fan, Lightbulb, Plug, RefreshCw, WifiOff } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { useLanguage } from "@/lib/i18n";
 
-import { de } from "./i18n/de";
-import { en } from "./i18n/en";
-import { pl } from "./i18n/pl";
+import { readConnectionIssue, type ConnectionIssue } from "./connection";
 
-type Lang = "pl" | "en" | "de";
+import { LightDetails, PurifierDetails, VacuumActions, VacuumMode } from "./device-details";
+import { DeviceInfo } from "./device-info";
+import { api, detailsCopy, type Device, type DeviceCommand, type PowerResult } from "./devices";
+import { History, type Period } from "./history";
 
-type Dict = {
-  title: string;
-  subtitle: string;
-  placeholder: string;
-  send: string;
-  history: string;
-  audit: string;
-  health: string;
-  homeComponents: string;
-  room: string;
-  refresh: string;
-  actionFailed: string;
-  powerOn: string;
-  powerOff: string;
-  commandPrefix: string;
-  auditPrefix: string;
-  statuses: Record<string, string>;
+import { Scenes } from "./scenes";
+
+const tabs = ["devices", "history", "scenes"] as const;
+
+const messages = {
+  pl: {
+    refresh: "Odśwież", loading: "Sprawdzam połączenie z Home Assistantem…",
+    pending: "Oczekiwanie na potwierdzenie zmiany stanu.",
+    online: "Home Assistant · online",
+    issues: {
+      offline: "Home Assistant nie odpowiada. Jeśli są zatrzymane, uruchom Docker Desktop i kontener home-assistant. Potem odśwież.",
+      auth: "Home Assistant odrzucił token Venoma. Sprawdź token dostępu.",
+      homeAssistantError: "Home Assistant odpowiada błędem. Sprawdź jego panel i odśwież.",
+      operatorAccess: "Otwórz Smart Home z dozwolonego adresu Venoma w zaufanej sieci lokalnej.",
+      config: "Połączenie z Home Assistantem wymaga konfiguracji w Venomie.",
+      venom: "Panel nie może odczytać danych z Venoma. Sprawdź, czy Venom działa, i odśwież.",
+    },
+    action: "Nie udało się potwierdzić polecenia. Odśwież stan urządzenia.",
+    states: { on: "Włączone", off: "Wyłączone", unavailable: "Niedostępne", unknown: "Nieznany",
+      docked: "W bazie", cleaning: "Sprząta", idle: "W gotowości", paused: "Wstrzymane",
+      returning: "Wraca do bazy", error: "Błąd" },
+  },
+  en: {
+    refresh: "Refresh", loading: "Checking the connection to Home Assistant…",
+    pending: "Waiting for state confirmation.",
+    online: "Home Assistant · online",
+    issues: {
+      offline: "Home Assistant is unreachable. Start Docker Desktop and the home-assistant container if they are stopped, then refresh.",
+      auth: "Home Assistant rejected Venom’s token. Check the access token.",
+      homeAssistantError: "Home Assistant returned an error. Check its panel and refresh.",
+      operatorAccess: "Open Smart Home from an allowed Venom address on the trusted local network.",
+      config: "Configure the Home Assistant connection in Venom.",
+      venom: "The panel cannot read data from Venom. Check that Venom is running and refresh.",
+    },
+    action: "The command could not be confirmed. Refresh the device state.",
+    states: { on: "On", off: "Off", unavailable: "Unavailable", unknown: "Unknown",
+      docked: "Docked", cleaning: "Cleaning", idle: "Idle", paused: "Paused",
+      returning: "Returning to base", error: "Error" },
+  },
+  de: {
+    refresh: "Aktualisieren", loading: "Verbindung zu Home Assistant wird geprüft…",
+    pending: "Warte auf Bestätigung des Gerätestatus.",
+    online: "Home Assistant · online",
+    issues: {
+      offline: "Home Assistant ist nicht erreichbar. Starte Docker Desktop und den Container home-assistant, falls sie gestoppt sind, und aktualisiere die Ansicht.",
+      auth: "Home Assistant hat Venoms Token abgelehnt. Prüfe den Zugriffstoken.",
+      homeAssistantError: "Home Assistant meldet einen Fehler. Prüfe dessen Oberfläche und aktualisiere die Ansicht.",
+      operatorAccess: "Öffne Smart Home über eine erlaubte Venom-Adresse im vertrauenswürdigen lokalen Netz.",
+      config: "Richte die Verbindung zu Home Assistant in Venom ein.",
+      venom: "Die Oberfläche kann keine Daten von Venom lesen. Prüfe, ob Venom läuft, und aktualisiere die Ansicht.",
+    },
+    action: "Der Befehl wurde nicht bestätigt. Gerätestatus aktualisieren.",
+    states: { on: "An", off: "Aus", unavailable: "Nicht verfügbar", unknown: "Unbekannt",
+      docked: "In der Station", cleaning: "Reinigt", idle: "Bereit", paused: "Pausiert",
+      returning: "Kehrt zur Station zurück", error: "Fehler" },
+  },
 };
 
-type CommandRecord = {
-  command_id: string;
-  original_text: string;
-  status: string;
-  updated_at: string;
-};
-
-type AuditRecord = {
-  audit_id: string;
-  original_text: string;
-  result: string;
-  timestamp: string;
-};
-
-type UiAction =
-  | "toggle"
-  | "open_children"
-  | "details"
-  | "run_command"
-  | "start"
-  | "stop"
-  | "return_to_base"
-  | "toggle_group";
-type UiQuickAction = "power_on" | "power_off";
-
-type UiTone = "success" | "warn" | "error" | "muted";
-
-type UiTileSnapshot = {
-  id: string;
-  entity_id: string;
-  kind: "device" | "group" | "summary";
-  title: string;
-  subtitle: string;
-  icon: string;
-  state: string;
-  tone: UiTone;
-  actions: UiAction[];
-  children: UiTileSnapshot[];
-};
-
-type UiSectionSnapshot = {
-  id: string;
-  title: string;
-  layout: "grid" | "stack";
-  columns: {
-    mobile: number;
-    tablet: number;
-    desktop: number;
-  };
-  tiles: UiTileSnapshot[];
-};
-
-type UiSnapshot = {
-  schema_version: number;
-  view_id: "home_components";
-  room_id: string;
-  room_title: string;
-  sections: UiSectionSnapshot[];
-  generated_at: string;
-};
-
-const dictByLang: Record<Lang, Dict> = { pl, en, de };
-const USER_HEADERS = { "X-Authenticated-User": "ui-user" };
-
-const iconLabelMap: Record<string, string> = {
-  "air-purifier": "AP",
-  camera: "CM",
-  purifier: "PF",
-  vacuum: "VC",
-  lights: "LG",
-  lightbulb: "LB",
-  nest: "NS",
-};
-
-function toneClass(tone: UiTone): string {
-  if (tone === "success") {
-    return "bg-emerald-500/20 text-emerald-300 border-emerald-500/30";
-  }
-  if (tone === "warn") {
-    return "bg-yellow-500/20 text-yellow-300 border-yellow-500/30";
-  }
-  if (tone === "error") {
-    return "bg-red-500/20 text-red-300 border-red-500/30";
-  }
-  return "bg-zinc-500/20 text-zinc-300 border-zinc-500/30";
-}
-
-function actionButtonClass(action: UiQuickAction): string {
-  if (action === "power_on")
-    return "border border-emerald-500/30 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20";
-  return "border border-red-500/30 bg-red-500/10 text-red-200 hover:bg-red-500/20";
-}
-
-function formatTimestamp(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString();
-}
-
-function renderLogRow(prefix: string, text: string, status: string, ts: string, key: string) {
-  return (
-    <li
-      key={key}
-      className="flex items-center justify-between gap-3 rounded-lg border border-theme bg-theme-overlay-strong p-3"
-    >
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-theme-primary">
-          <span className="mr-2 text-theme-muted">{prefix}</span>
-          {text}
-        </p>
-        <p className="text-xs text-theme-muted">{formatTimestamp(ts)}</p>
-      </div>
-      <span className="pill-badge shrink-0 border border-theme bg-theme-overlay-strong text-theme-secondary">
-        {status}
-      </span>
-    </li>
-  );
-}
-
-function tileBaseClass(nested: boolean): string {
-  if (nested) {
-    return "glass-panel rounded-2xl box-subtle p-4 aspect-square min-h-[150px]";
-  }
-  return "glass-panel rounded-2xl box-subtle p-4 aspect-square min-h-[220px]";
-}
-
-export default function GoogleHomeModulePage() {
+export default function SmartHomePage() {
   const { language } = useLanguage();
-  const [command, setCommand] = useState("");
-  const [commands, setCommands] = useState<CommandRecord[]>([]);
-  const [audit, setAudit] = useState<AuditRecord[]>([]);
-  const [healthStatus, setHealthStatus] = useState("unknown");
-  const [healthMode, setHealthMode] = useState("mock");
-  const [snapshot, setSnapshot] = useState<UiSnapshot | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busyEntity, setBusyEntity] = useState<string | null>(null);
+  const copy = messages[language as keyof typeof messages] ?? messages.en;
+  const details = detailsCopy[language as keyof typeof detailsCopy] ?? detailsCopy.en;
+  const [tab, setTab] = useState<(typeof tabs)[number]>("devices");
+  const [historyDevice, setHistoryDevice] = useState("");
+  const [period, setPeriod] = useState<Period>("24h");
+  const [historyRevision, setHistoryRevision] = useState(0);
+  const tabsRef = useRef<Array<HTMLButtonElement | null>>([]);
+  const [devices, setDevices] = useState<Device[]>();
+  const [refreshing, setRefreshing] = useState(false);
+  const [issue, setIssue] = useState<ConnectionIssue>();
+  const [pending, setPending] = useState<string>();
+  const [feedback, setFeedback] = useState<"pending" | "action">();
+  const refreshRequest = useRef<AbortController | null>(null);
+  const submitting = useRef(false);
+  const queuedRefresh = useRef(false);
 
-  const lang = (language === "en" || language === "de" ? language : "pl") as Lang;
-  const t = dictByLang[lang];
-  const quickActionLabelMap: Record<UiQuickAction, string> = {
-    power_on: t.powerOn,
-    power_off: t.powerOff,
-  };
-
-  const roomTitle = useMemo(() => snapshot?.room_title ?? t.room, [snapshot, t.room]);
-
-  function localizeStatus(raw: string): string {
-    const normalized = raw.trim().toLowerCase();
-    return t.statuses[normalized] ?? raw;
-  }
-
-  async function refresh() {
-    setError(null);
-    const [commandsResp, auditResp, healthResp, snapshotResp] = await Promise.all([
-      fetch("/api/v1/google-home/commands", { headers: USER_HEADERS }),
-      fetch("/api/v1/google-home/audit", { headers: USER_HEADERS }),
-      fetch("/api/v1/google-home/bridge/healthcheck", {
-        method: "POST",
-        headers: USER_HEADERS,
-      }),
-      fetch("/api/v1/google-home/ui/snapshot", { headers: USER_HEADERS }),
-    ]);
-
-    if (commandsResp.ok) {
-      const data = (await commandsResp.json()) as { items?: CommandRecord[] };
-      setCommands(data.items ?? []);
+  const refresh = useCallback(async function refresh(manual = false, live = false) {
+    if (submitting.current || refreshRequest.current) {
+      if (live) queuedRefresh.current = true;
+      if (manual && !submitting.current) setRefreshing(true);
+      return;
     }
-    if (auditResp.ok) {
-      const data = (await auditResp.json()) as { items?: AuditRecord[] };
-      setAudit(data.items ?? []);
+    queuedRefresh.current = false;
+    if (manual) setRefreshing(true);
+
+    const controller = new AbortController();
+    refreshRequest.current = controller;
+    try {
+      const result = await fetch(`${api}/devices`, { cache: "no-store", signal: controller.signal });
+      if (!result.ok) {
+        const connectionIssue = await readConnectionIssue(result);
+        if (!controller.signal.aborted) setIssue(connectionIssue ?? "venom");
+        return;
+      }
+      const updated = await result.json() as Device[];
+      if (controller.signal.aborted) return;
+      setDevices(updated);
+      setIssue(undefined);
+    } catch {
+      if (!controller.signal.aborted) setIssue("venom");
+    } finally {
+      if (refreshRequest.current === controller) {
+        refreshRequest.current = null;
+        setRefreshing(false);
+        if (queuedRefresh.current && document.visibilityState === "visible") void refresh();
+      }
     }
-    if (healthResp.ok) {
-      const data = (await healthResp.json()) as { status: string; mode: string };
-      setHealthStatus(data.status);
-      setHealthMode(data.mode);
-    }
-    if (snapshotResp.ok) {
-      const data = (await snapshotResp.json()) as UiSnapshot;
-      setSnapshot(data);
-    }
-  }
+  }, []);
 
   useEffect(() => {
     void refresh();
-  }, []);
-
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (!command.trim()) return;
-
-    await fetch("/api/v1/google-home/commands", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...USER_HEADERS,
-      },
-      body: JSON.stringify({ text: command }),
-    });
-    setCommand("");
-    await refresh();
-  }
-
-  async function runTileAction(entityId: string, action: UiAction) {
-    if (action === "details") {
-      return;
+    function refreshVisible() {
+      if (document.visibilityState === "visible") void refresh();
     }
-    setBusyEntity(entityId);
-    setError(null);
-    try {
-      const resp = await fetch(`/api/v1/google-home/ui/actions/${encodeURIComponent(entityId)}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...USER_HEADERS,
-        },
-        body: JSON.stringify({ action }),
-      });
-      if (!resp.ok) {
-        setError(t.actionFailed);
+
+    let stream: EventSource | undefined;
+    let scheduled: number | undefined;
+    let streaming = false;
+    function scheduleRefresh() {
+      if (scheduled !== undefined) return;
+      scheduled = window.setTimeout(() => {
+        scheduled = undefined;
+        if (document.visibilityState === "visible") void refresh(false, true);
+      }, 150);
+    }
+    function syncStream() {
+      if (document.visibilityState !== "visible") {
+        stream?.close();
+        stream = undefined;
+        streaming = false;
+        return;
       }
-      await refresh();
+      if (typeof EventSource !== "undefined" && !stream) {
+        stream = new EventSource(api + "/events");
+        stream.addEventListener("ready", () => {
+          streaming = true;
+          scheduleRefresh();
+        });
+        stream.addEventListener("change", scheduleRefresh);
+        stream.addEventListener("error", () => { streaming = false; });
+      }
+    }
+    function visibilityChanged() {
+      refreshVisible();
+      syncStream();
+    }
+    syncStream();
+    const timer = window.setInterval(() => {
+      if (!streaming) refreshVisible();
+    }, 10000);
+    const reconciliation = window.setInterval(refreshVisible, 30000);
+    document.addEventListener("visibilitychange", visibilityChanged);
+    return () => {
+      stream?.close();
+      window.clearTimeout(scheduled);
+      window.clearInterval(timer);
+      window.clearInterval(reconciliation);
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      refreshRequest.current?.abort();
+      refreshRequest.current = null;
+    };
+  }, [refresh]);
+
+  async function submit(device: Device, command: DeviceCommand): Promise<boolean | undefined> {
+    if (issue) return false;
+    if (submitting.current) return undefined;
+    submitting.current = true;
+    if (refreshRequest.current) {
+      // A read started before the command must not overwrite its result.
+      refreshRequest.current.abort();
+      refreshRequest.current = null;
+      setRefreshing(false);
+    }
+    setPending(device.entity_id);
+    setFeedback(undefined);
+    try {
+      const result = await fetch(`${api}/devices/${encodeURIComponent(device.entity_id)}/${command.endpoint}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(command.data),
+      });
+      if (!result.ok) {
+        const connectionIssue = await readConnectionIssue(result);
+        if (connectionIssue) setIssue(connectionIssue);
+        else setFeedback("action");
+        return false;
+      }
+      const action: PowerResult = await result.json();
+      setDevices(items => items?.map(item => {
+        if (item.entity_id === device.entity_id) return action.device;
+        if (!item.light?.member_brightness || !(device.entity_id in item.light.member_brightness)) return item;
+        const level = action.device.state === "on" ? action.device.light?.brightness ?? null : null;
+        return {
+          ...item,
+          light: { ...item.light, member_brightness: { ...item.light.member_brightness, [device.entity_id]: level } },
+        };
+      }));
+      if (!action.confirmed) setFeedback("pending");
+      return action.confirmed;
     } catch {
-      setError(t.actionFailed);
+      setIssue("venom");
+      return false;
     } finally {
-      setBusyEntity(null);
+      submitting.current = false;
+      setPending(undefined);
+      if (queuedRefresh.current && document.visibilityState === "visible") void refresh();
     }
-  }
-
-  function resolveBackendAction(tile: UiTileSnapshot, quickAction: UiQuickAction): UiAction | null {
-    const available = new Set(tile.actions);
-    const isOn = tile.state === "on" || tile.state === "running" || tile.state === "expanded";
-
-    if (quickAction === "power_on") {
-      if (isOn) return null;
-      if (available.has("start")) return "start";
-      if (available.has("toggle_group")) return "toggle_group";
-      if (available.has("toggle")) return "toggle";
-      return null;
-    }
-
-    if (!isOn && tile.state !== "unknown") return null;
-    if (available.has("stop")) return "stop";
-    if (available.has("return_to_base")) return "return_to_base";
-    if (available.has("toggle_group")) return "toggle_group";
-    if (available.has("toggle")) return "toggle";
-    return null;
-  }
-
-  async function runQuickAction(tile: UiTileSnapshot, quickAction: UiQuickAction) {
-    const backendAction = resolveBackendAction(tile, quickAction);
-    if (!backendAction) return;
-    await runTileAction(tile.entity_id, backendAction);
-  }
-
-  function renderTile(tile: UiTileSnapshot, nested = false): ReactNode {
-    const isGroupExpanded = tile.kind === "group" && tile.state === "expanded";
-
-    return (
-      <article
-        key={tile.id}
-        className={tileBaseClass(nested)}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-start gap-2">
-              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-theme bg-theme-overlay-strong text-[11px] text-theme-secondary">
-                {iconLabelMap[tile.icon] ?? "DV"}
-              </span>
-              <div className="min-w-0">
-                <p className="text-xl font-semibold leading-tight text-theme-primary">
-                  {tile.title}
-                </p>
-              </div>
-            </div>
-          </div>
-          <span
-            className={`pill-badge shrink-0 ${toneClass(tile.tone)}`}
-          >
-            {localizeStatus(tile.state)}
-          </span>
-        </div>
-
-        <div className="mt-4 flex flex-wrap gap-2">
-          {(["power_on", "power_off"] as UiQuickAction[]).map((quickAction) => {
-            const backendAction = resolveBackendAction(tile, quickAction);
-            const disabled =
-              busyEntity === tile.entity_id || backendAction === null;
-            return (
-            <Button
-              key={`${tile.id}-${quickAction}`}
-              onClick={() => {
-                void runQuickAction(tile, quickAction);
-              }}
-              disabled={disabled}
-              variant="secondary"
-              size="sm"
-              className={`h-9 rounded-full px-4 text-sm font-semibold ${actionButtonClass(quickAction)} ${disabled ? "opacity-50" : "cursor-pointer"} `}
-            >
-              {quickActionLabelMap[quickAction]}
-            </Button>
-            );
-          })}
-        </div>
-
-        {tile.children.length > 0 && isGroupExpanded ? (
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            {tile.children.map((child) => renderTile(child, true))}
-          </div>
-        ) : null}
-      </article>
-    );
   }
 
   return (
-    <main className="space-y-6 px-4 py-4 text-[color:var(--text-primary)] md:px-6" data-testid="google-home-module">
-      <section className="glass-panel rounded-2xl box-subtle p-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="heading-h2">{t.title}</h1>
-            <p className="text-sm text-theme-muted">{t.subtitle}</p>
-          </div>
-        </div>
-
-        <form onSubmit={onSubmit} className="mt-4 flex flex-col gap-2 md:flex-row">
-          <input
-            value={command}
-            onChange={(e) => setCommand(e.target.value)}
-            placeholder={t.placeholder}
-            className="w-full rounded-xl border border-theme bg-theme-overlay-strong px-3 py-2 text-sm text-theme-primary outline-none focus:border-theme-strong"
-          />
-          <div className="flex gap-2">
-            <Button type="submit" variant="primary" size="sm">
-              {t.send}
-            </Button>
-            <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
-              {t.refresh}
-            </Button>
-          </div>
-        </form>
-
-        <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs text-cyan-100">
-          <span>{t.health}:</span>
-          <span className="font-semibold uppercase tracking-wide">
-            {localizeStatus(healthStatus)} ({localizeStatus(healthMode)})
-          </span>
-        </div>
+    <main className="space-y-6 p-4 sm:p-8">
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-3xl font-semibold text-theme-primary">Smart Home</h1>
+        <Button type="button" variant="outline" onClick={() => {
+          if (tab === "history") setHistoryRevision(revision => revision + 1);
+          void refresh(true);
+        }}
+          disabled={refreshing || Boolean(pending)}>
+          <RefreshCw className={refreshing ? "size-4 animate-spin" : "size-4"} aria-hidden />
+          {copy.refresh}
+        </Button>
+      </header>
+      <div role="status" className="space-y-2 text-sm text-theme-secondary">
+        <p className="flex items-start gap-2">
+          {issue ? <WifiOff className="mt-0.5 size-4 shrink-0" aria-hidden /> :
+            devices ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-500" aria-hidden /> : null}
+          {issue ? copy.issues[issue] : devices ? copy.online : copy.loading}
+        </p>
+        {!issue && feedback && <p>{copy[feedback]}</p>}
+      </div>
+      <div role="tablist" aria-label="Smart Home" className="flex gap-2 border-b border-theme pb-2">
+        {tabs.map((item, index) => (
+          <Button key={item} type="button" role="tab" id={"smart-home-tab-" + item}
+            aria-selected={tab === item} aria-controls={"smart-home-panel-" + item}
+            tabIndex={tab === item ? 0 : -1} variant={tab === item ? "secondary" : "ghost"}
+            ref={element => { tabsRef.current[index] = element; }} onClick={() => setTab(item)}
+            onKeyDown={event => {
+              const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 :
+                event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length :
+                event.key === "ArrowRight" ? (index + 1) % tabs.length : undefined;
+              if (next === undefined) return;
+              event.preventDefault();
+              setTab(tabs[next]);
+              tabsRef.current[next]?.focus();
+            }}>{item === "scenes" ? details.scenes.tab : details[item]}</Button>
+        ))}
+      </div>
+      <section role="tabpanel" id="smart-home-panel-history" aria-labelledby="smart-home-tab-history"
+        hidden={tab !== "history"}>
+        {tab === "history" && <History devices={devices} deviceId={historyDevice}
+          setDeviceId={setHistoryDevice} period={period} setPeriod={setPeriod} revision={historyRevision}
+          copy={details} language={language} states={copy.states} offline={Boolean(issue)} />}
       </section>
-
-      {snapshot ? (
-        <section className="glass-panel rounded-2xl box-subtle p-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="heading-h2">{t.homeComponents}</h2>
-            <span className="pill-badge">
-              {t.room}: {roomTitle}
-            </span>
-          </div>
-
-          {snapshot.sections.map((section) => (
-            <div key={section.id} className="space-y-2">
-              <p className="heading-h4 text-theme-secondary">{section.title}</p>
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{section.tiles.map((tile) => renderTile(tile))}</div>
-            </div>
-          ))}
-        </section>
-      ) : null}
-
-      {error ? (
-        <section className="rounded-2xl border border-[color:var(--tone-danger-border)] bg-[color:var(--tone-danger-bg)] p-3 text-sm text-[color:var(--tone-danger-text)]">
-          {error}
-        </section>
-      ) : null}
-
-      <section className="grid gap-3 xl:grid-cols-2">
-        <div className="glass-panel rounded-2xl box-subtle p-6">
-          <h3 className="mb-4 heading-h2">{t.history}</h3>
-          <ul className="max-h-[320px] space-y-2 overflow-auto pr-1">
-            {commands.map((item) =>
-              renderLogRow(
-                t.commandPrefix,
-                item.original_text,
-                localizeStatus(item.status),
-                item.updated_at,
-                `cmd-${item.command_id}`,
-              ),
-            )}
-          </ul>
-        </div>
-
-        <div className="glass-panel rounded-2xl box-subtle p-6">
-          <h3 className="mb-4 heading-h2">{t.audit}</h3>
-          <ul className="max-h-[320px] space-y-2 overflow-auto pr-1">
-            {audit.map((item) =>
-              renderLogRow(
-                t.auditPrefix,
-                item.original_text,
-                localizeStatus(item.result),
-                item.timestamp,
-                `audit-${item.audit_id}`,
-              ),
-            )}
-          </ul>
-        </div>
+      <section role="tabpanel" id="smart-home-panel-scenes" aria-labelledby="smart-home-tab-scenes"
+        hidden={tab !== "scenes"}>
+        {tab === "scenes" && <Scenes copy={details} offline={Boolean(issue)} refresh={() => void refresh()} />}
+      </section>
+      <section role="tabpanel" id="smart-home-panel-devices" aria-labelledby="smart-home-tab-devices"
+        hidden={tab !== "devices"}>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {devices?.map((device) => {
+          const camera = device.device_type === "camera" || device.entity_id.startsWith("camera.");
+          const Icon = camera ? Camera : device.entity_id.startsWith("light.") ? Lightbulb :
+            device.entity_id.startsWith("switch.") ? Plug : Fan;
+          const state = copy.states[device.state as keyof typeof copy.states] ?? device.state;
+          const powerAvailable = device.state === "on" || device.state === "off";
+          const controlDisabled = Boolean(issue || pending);
+          return (
+            <article key={device.entity_id}
+              className="glass-panel flex min-h-36 items-start gap-4 rounded-2xl p-5">
+              <div className="min-w-0 flex-1 space-y-3">
+                <header className="space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    <DeviceInfo device={device} devices={devices} copy={details} language={language} states={copy.states}
+                      icon={<Icon className={!issue && device.state === "on" ? "h-5 w-5 shrink-0 text-amber-400" : "h-5 w-5 shrink-0 text-theme-muted"} aria-hidden />}
+                      onHistory={() => {
+                        setHistoryDevice(device.entity_id);
+                        setTab("history");
+                        window.setTimeout(() => tabsRef.current[1]?.focus(), 0);
+                      }} />
+                    {device.power_control && (
+                      <Switch checked={!issue && device.state === "on"} aria-label={device.name + " · " + (camera ? details.cameraStatus : details.power)}
+                        disabled={controlDisabled || !powerAvailable}
+                        style={!issue && powerAvailable ? { opacity: 1 } : undefined}
+                        onCheckedChange={on => void submit(device, { endpoint: "power", data: { state: on ? "on" : "off" } })} />
+                    )}
+                    <VacuumActions device={device} disabled={controlDisabled} copy={details}
+                      submit={command => submit(device, command)} />
+                  </div>
+                  {(!device.power_control || !powerAvailable) && (
+                    <p className="text-sm text-theme-secondary">
+                      {camera && device.device_type === "camera" && details.cameraStatus + " · "}{issue ? "—" : state}
+                    </p>
+                  )}
+                </header>
+                {camera && device.device_type === "camera" && (
+                  <p className="rounded-lg border border-theme bg-theme-overlay p-3 text-sm text-theme-muted">
+                    {details.cameraUnavailable}
+                  </p>
+                )}
+                {device.light && device.power_control && (
+                  <LightDetails key={issue ?? device.state} light={device.light} name={device.name} devices={devices} copy={details}
+                    disabled={Boolean(issue) || device.state !== "on"} busy={Boolean(pending)}
+                    submit={command => submit(device, command)} />
+                )}
+                {device.vacuum_mode && <VacuumMode device={device} disabled={controlDisabled} copy={details}
+                  submit={command => submit(device, command)} />}
+                {device.purifier && (
+                  <PurifierDetails purifier={device.purifier} copy={details} reachable={!issue}
+                    disabled={controlDisabled || device.state !== "on"}
+                    submit={command => submit(device, command)} />
+                )}
+              </div>
+            </article>
+          );
+        })}
+      </div>
       </section>
     </main>
   );

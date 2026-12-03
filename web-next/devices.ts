@@ -1,0 +1,128 @@
+export type Light = {
+  brightness_supported: boolean;
+  rgb_supported: boolean;
+  effect?: string | null;
+  effects?: string[];
+  min_kelvin: number | null;
+  max_kelvin: number | null;
+  brightness: number | null;
+  brightness_pct: number | null;
+  member_brightness: Record<string, number | null>;
+  rgb: [number, number, number] | null;
+  kelvin: number | null;
+};
+
+export type Metric = "pm25" | "filter_life" | "filter_used" | "filter_left";
+export type VacuumAction = "start" | "pause" | "stop" | "return_to_base";
+export type Device = {
+  entity_id: string;
+  name: string;
+  state: string;
+  power_control: boolean;
+  device_type?: "camera" | "outlet" | null;
+  vacuum_actions?: VacuumAction[];
+  vacuum_mode?: { mode: string | null; options: string[] } | null;
+  energy_history?: boolean;
+  light?: Light | null;
+  purifier?: {
+    mode: string | null;
+    options: string[];
+    measurements: Partial<Record<Metric, { state: string; unit: string | null }>>;
+  } | null;
+};
+export type PowerResult = { device: Device; confirmed: boolean };
+export type LightSetting =
+  | { kind: "brightness_raw"; value: number }
+  | { kind: "temperature"; value: number }
+  | { kind: "effect"; value: string }
+  | { kind: "rgb"; value: [number, number, number] };
+export type DeviceCommand =
+  | { endpoint: "power"; data: { state: "on" | "off" } }
+  | { endpoint: "light"; data: LightSetting }
+  | { endpoint: "purifier-mode" | "vacuum-mode"; data: { mode: string } }
+  | { endpoint: "vacuum"; data: { action: VacuumAction } };
+
+export const api = "/api/v1/smart-home";
+
+export const detailsCopy = {
+  pl: {
+    cleaningMode: "Tryb sprzątania", detected: "Wykryto", dailyEnergy: "Zużycie dobowe",
+    noDailyEnergy: "Brak dobowych statystyk energii w tym okresie.",
+    scenes: { tab: "Sceny", loading: "Pobieram sceny…", empty: "Brak skonfigurowanych scen.",
+      sending: "Uruchamiam scenę…", accepted: "Home Assistant przyjął polecenie sceny.",
+      loadError: "Nie udało się odczytać scen.", actionError: "Nie udało się uruchomić sceny." },
+    moreInfo: { title: "Szczegóły urządzenia", loading: "Pobieram odczyty…", error: "Nie udało się odczytać szczegółów.",
+      lastChanged: "Ostatnia zmiana stanu", lastUpdated: "Ostatnia aktualizacja", colorMode: "Tryb koloru",
+      effect: "Efekt światła", temperatureRange: "Zakres temperatury",
+      values: { Charging: "Ładuje się", Vacuuming: "Odkurzanie", "No Faults": "Brak błędów", Color: "Kolor" } },
+    power: "Zasilanie", resume: "Wznów sprzątanie",
+    vacuum: { start: "Rozpocznij sprzątanie", pause: "Wstrzymaj", stop: "Zatrzymaj", return_to_base: "Wróć do bazy" },
+    devices: "Urządzenia", history: "Historia", device: "Urządzenie", range: "Zakres",
+    day: "24 godziny", week: "7 dni", reading: "Pobieram historię…", empty: "Brak zapisów w tym okresie.",
+    failed: "Nie udało się odczytać historii.", choose: "Wybierz urządzenie.", time: "Czas",
+    value: "Wartość", measure: "Pomiar", state: "Stan", mode: "Tryb pracy", customColor: "Własny kolor", cameraStatus: "Praca kamery", cameraUnavailable: "Home Assistant nie udostępnia obrazu z tej kamery.",
+    brightness: "Jasność", color: "Kolor", temperature: "Temperatura barwowa", unavailable: "Niedostępne",
+    pending: "Zmiana w toku…", chart: "Trend PM2.5", retry: "Ponów",
+    metrics: { pm25: "PM2.5", filter_life: "Pozostało filtra",
+      filter_used: "Czas użycia filtra", filter_left: "Pozostały czas pracy filtra" },
+    modes: { Auto: "Automatyczny", Sleep: "Nocny", Manual: "Ręczny", Day: "Dzień", Color: "Kolor",
+      Vacuuming: "Odkurzanie", Mopping: "Mopowanie", "Vacuuming & Mopping": "Odkurzanie i mopowanie",
+      "Vacuuming before mopping": "Odkurzanie przed mopowaniem" },
+  },
+  en: {
+    cleaningMode: "Cleaning mode", detected: "Detected", dailyEnergy: "Daily energy",
+    noDailyEnergy: "No daily energy statistics in this range.",
+    scenes: { tab: "Scenes", loading: "Loading scenes…", empty: "No scenes configured.",
+      sending: "Activating scene…", accepted: "Home Assistant accepted the scene command.",
+      loadError: "Could not load scenes.", actionError: "Could not activate the scene." },
+    moreInfo: { title: "Device details", loading: "Loading readings…", error: "Device details could not be loaded.",
+      lastChanged: "Last state change", lastUpdated: "Last updated", colorMode: "Color mode",
+      effect: "Light effect", temperatureRange: "Temperature range",
+      values: { Charging: "Charging", Vacuuming: "Vacuuming", "No Faults": "No faults", Color: "Color" } },
+    power: "Power", resume: "Resume cleaning",
+    vacuum: { start: "Start cleaning", pause: "Pause", stop: "Stop", return_to_base: "Return to dock" },
+    devices: "Devices", history: "History", device: "Device", range: "Range",
+    day: "24 hours", week: "7 days", reading: "Loading history…", empty: "No records in this range.",
+    failed: "History could not be loaded.", choose: "Choose a device.", time: "Time",
+    value: "Value", measure: "Reading", state: "State", mode: "Mode", customColor: "Custom color", cameraStatus: "Camera operation", cameraUnavailable: "Home Assistant has no video feed for this camera.",
+    brightness: "Brightness", color: "Color", temperature: "Color temperature", unavailable: "Unavailable",
+    pending: "Applying…", chart: "PM2.5 trend", retry: "Retry",
+    metrics: { pm25: "PM2.5", filter_life: "Filter life",
+      filter_used: "Filter usage", filter_left: "Filter time remaining" },
+    modes: { Auto: "Auto", Sleep: "Sleep", Manual: "Manual" },
+  },
+  de: {
+    cleaningMode: "Reinigungsmodus", detected: "Erkannt", dailyEnergy: "Täglicher Verbrauch",
+    noDailyEnergy: "Keine täglichen Energiestatistiken in diesem Zeitraum.",
+    scenes: { tab: "Szenen", loading: "Szenen werden geladen…", empty: "Keine Szenen konfiguriert.",
+      sending: "Szene wird aktiviert…", accepted: "Home Assistant hat den Szenenbefehl angenommen.",
+      loadError: "Szenen konnten nicht geladen werden.", actionError: "Szene konnte nicht aktiviert werden." },
+    moreInfo: { title: "Gerätedetails", loading: "Messwerte werden geladen…", error: "Gerätedetails konnten nicht geladen werden.",
+      lastChanged: "Letzte Zustandsänderung", lastUpdated: "Letzte Aktualisierung", colorMode: "Farbmodus",
+      effect: "Lichteffekt", temperatureRange: "Temperaturbereich",
+      values: { Charging: "Wird geladen", Vacuuming: "Saugen", "No Faults": "Keine Fehler", Color: "Farbe" } },
+    power: "Strom", resume: "Reinigung fortsetzen",
+    vacuum: { start: "Reinigung starten", pause: "Pausieren", stop: "Anhalten", return_to_base: "Zur Ladestation" },
+    devices: "Geräte", history: "Verlauf", device: "Gerät", range: "Zeitraum",
+    day: "24 Stunden", week: "7 Tage", reading: "Verlauf wird geladen…", empty: "Keine Einträge im Zeitraum.",
+    failed: "Der Verlauf konnte nicht geladen werden.", choose: "Gerät auswählen.", time: "Zeit",
+    value: "Wert", measure: "Messwert", state: "Zustand", mode: "Modus", customColor: "Eigene Farbe", cameraStatus: "Kamerabetrieb", cameraUnavailable: "Home Assistant stellt kein Bild für diese Kamera bereit.",
+    brightness: "Helligkeit", color: "Farbe", temperature: "Farbtemperatur", unavailable: "Nicht verfügbar",
+    pending: "Wird angewendet…", chart: "PM2.5-Verlauf", retry: "Erneut versuchen",
+    metrics: { pm25: "PM2.5", filter_life: "Filterlebensdauer",
+      filter_used: "Filternutzung", filter_left: "Verbleibende Filterzeit" },
+    modes: { Auto: "Automatisch", Sleep: "Nacht", Manual: "Manuell", Day: "Tag", Color: "Farbe",
+      Vacuuming: "Saugen", Mopping: "Wischen", "Vacuuming & Mopping": "Saugen und wischen",
+      "Vacuuming before mopping": "Vor dem Wischen saugen" },
+  },
+};
+
+export type DetailsCopy = (typeof detailsCopy)[keyof typeof detailsCopy];
+export function brightnessPercent(level: number) {
+  if (level === 0 || level === 255) return level === 255 ? 100 : 0;
+  return Math.max(1, Math.min(99, Math.round(level * 100 / 255)));
+}
+
+export function displayMode(mode: string, copy: DetailsCopy) {
+  return (copy.modes as Record<string, string>)[mode] ?? mode;
+}

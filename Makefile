@@ -7,7 +7,7 @@ PYTEST ?= PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m pytest
 pr-fast: lint test
 
 check-new-code-coverage:
-	$(PYTEST) -q --cov=venom_module_google_home --cov-report=term-missing:skip-covered --cov-report=xml --cov-fail-under=80
+	$(PYTEST) -q --cov=venom_module_smart_home --cov-report=term-missing:skip-covered --cov-report=xml --cov-fail-under=80
 
 lint:
 	PYTHONPATH=$(PYTHONPATH) $(PYTHON) -m ruff check .

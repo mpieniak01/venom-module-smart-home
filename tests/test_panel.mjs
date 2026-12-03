@@ -1,0 +1,284 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { createElement } from "react";
+
+const { default: SmartHomePage } = createRequire(import.meta.url)(
+  "../../../web-next/optional-modules/venom-module-smart-home/page.tsx",
+);
+
+test("shows Home Assistant availability and refreshes controls after recovery", async (t) => {
+  const descriptor = Object.getOwnPropertyDescriptor(document, "visibilityState");
+  t.after(() => {
+    cleanup();
+    if (descriptor) Object.defineProperty(document, "visibilityState", descriptor);
+    else Reflect.deleteProperty(document, "visibilityState");
+  });
+
+  let connected = true;
+  let state = "on";
+  t.mock.method(globalThis, "fetch", async () => connected
+    ? Response.json([{ entity_id: "light.lampka", name: "Lampka", power_control: true, state }])
+    : Response.json({ detail: "home_assistant_unreachable" }, { status: 502 })
+  );
+
+  render(createElement(SmartHomePage));
+  await screen.findByText("Home Assistant · online");
+  assert.equal(screen.getByRole("switch", { name: "Lampka · Zasilanie" }).disabled, false);
+
+  connected = false;
+  fireEvent.click(screen.getByRole("button", { name: "Odśwież" }));
+  await screen.findByText(/Home Assistant nie odpowiada.*Docker Desktop.*home-assistant/);
+  const offlinePower = screen.getByRole("switch", { name: "Lampka · Zasilanie" });
+  assert.equal(offlinePower.disabled, true);
+  assert.equal(offlinePower.style.opacity, "");
+  assert.equal(screen.queryByText("Włączone"), null);
+
+  connected = true;
+  state = "off";
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  fireEvent(document, new Event("visibilitychange"));
+  await screen.findByText("Home Assistant · online");
+  await waitFor(() => assert.equal(screen.getByRole("switch", { name: "Lampka · Zasilanie" }).disabled, false));
+});
+
+test("refreshes the selected history and ignores a late response from another device", async (t) => {
+  t.after(cleanup);
+  const devices = [
+    { entity_id: "light.lampka", name: "Lampka", state: "on", power_control: true },
+    { entity_id: "light.zyrandol", name: "Żyrandol", state: "off", power_control: true },
+  ];
+  const historyRequests = [];
+  const entry = (state) => Response.json([{ kind: "state", points: [{ at: "2026-12-03T08:30:00Z", state }] }]);
+  const oldResponse = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    const url = new URL(path, "http://localhost");
+    if (url.pathname.endsWith("/devices")) return Response.json(devices);
+    historyRequests.push({ device: url.searchParams.get("device_id"), signal: options.signal });
+    if (historyRequests.length === 1) return oldResponse.promise;
+    return entry(historyRequests.length === 2 ? "Wynik Żyrandola" : "Odświeżony wynik");
+  });
+
+  render(createElement(SmartHomePage));
+  await screen.findByText("Home Assistant · online");
+  fireEvent.keyDown(screen.getByRole("tab", { name: "Urządzenia" }), { key: "ArrowRight" });
+  await waitFor(() => assert.equal(historyRequests.length, 1));
+  fireEvent.change(screen.getByRole("combobox", { name: "Urządzenie" }), { target: { value: "light.zyrandol" } });
+  await screen.findByText("Wynik Żyrandola");
+  assert.equal(historyRequests[0].signal.aborted, true);
+  await act(async () => oldResponse.resolve(entry("Spóźniona odpowiedź Lampki")));
+  assert.equal(screen.queryByText("Spóźniona odpowiedź Lampki"), null);
+  assert.ok(screen.getByText("Wynik Żyrandola"));
+
+  fireEvent.click(screen.getByRole("button", { name: "Odśwież" }));
+  await screen.findByText("Odświeżony wynik");
+  assert.deepEqual(historyRequests.map(({ device }) => device), ["light.lampka", "light.zyrandol", "light.zyrandol"]);
+});
+
+
+test("shows verified brightness and submits the latest slider value automatically", async (t) => {
+  t.after(cleanup);
+  const lamp = {
+    entity_id: "light.lampka", name: "Lampka", state: "on", power_control: true,
+    light: { brightness: 254, brightness_pct: 99, member_brightness: {}, brightness_supported: true,
+      rgb_supported: false, rgb: null, kelvin: null, min_kelvin: null, max_kelvin: null },
+  };
+  const group = {
+    entity_id: "light.group", name: "Światła", state: "on", power_control: true,
+    light: { ...lamp.light, brightness: 255, brightness_pct: 100, member_brightness: { "light.lampka": 254 } },
+  };
+  const commands = [];
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    if (path.endsWith("/devices")) return Response.json([lamp, group]);
+    const request = JSON.parse(options.body);
+    commands.push(request);
+    return Response.json({ confirmed: true, device: { ...lamp, light: { ...lamp.light, brightness: request.value } } });
+  });
+  render(createElement(SmartHomePage));
+  const slider = await screen.findByRole("slider", { name: "Lampka · Jasność" });
+  const groupSlider = screen.getByRole("slider", { name: "Światła · Jasność" });
+  assert.equal(slider.getAttribute("aria-valuetext"), "99%");
+  assert.equal(groupSlider.getAttribute("aria-valuetext"), "99%");
+  assert.equal(slider.max, "255");
+
+  fireEvent.change(slider, { target: { value: "185" } });
+  fireEvent.change(slider, { target: { value: "128" } });
+  assert.equal(slider.getAttribute("aria-valuetext"), "50%");
+  await waitFor(() => assert.deepEqual(commands, [{ kind: "brightness_raw", value: 128 }]));
+  await waitFor(() => assert.equal(groupSlider.getAttribute("aria-valuetext"), "50%"));
+});
+
+
+test("keeps slider input live while a command is pending and sends the latest selection next", async (t) => {
+  t.after(cleanup);
+  const lamp = {
+    entity_id: "light.test", name: "Lampa", state: "on", power_control: true,
+    light: { brightness: 255, member_brightness: {}, brightness_supported: true,
+      rgb_supported: false, rgb: null, kelvin: null, min_kelvin: null, max_kelvin: null },
+  };
+  const sent = [];
+  const delayed = Promise.withResolvers();
+  const response = value => Response.json({ confirmed: true, device: { ...lamp, light: { ...lamp.light, brightness: value } } });
+  t.mock.method(globalThis, "fetch", async (path, request) => {
+    if (path.endsWith("/devices")) return Response.json([lamp]);
+    const { value } = JSON.parse(request.body);
+    sent.push(value);
+    return sent.length === 1 ? delayed.promise : response(value);
+  });
+
+  render(createElement(SmartHomePage));
+  const slider = await screen.findByRole("slider", { name: "Lampa · Jasność" });
+  fireEvent.change(slider, { target: { value: "210" } });
+  await waitFor(() => assert.deepEqual(sent, [210]));
+  assert.equal(slider.matches(":disabled"), false);
+  const power = screen.getByRole("switch", { name: "Lampa · Zasilanie" });
+  assert.equal(power.getAttribute("aria-checked"), "true");
+  assert.equal(power.disabled, true);
+  assert.equal(power.style.opacity, "1");
+  fireEvent.change(slider, { target: { value: "180" } });
+  fireEvent.change(slider, { target: { value: "120" } });
+  assert.equal(slider.value, "120");
+  assert.deepEqual(sent, [210]);
+  await act(async () => delayed.resolve(response(210)));
+  assert.equal(slider.value, "120");
+  await waitFor(() => assert.deepEqual(sent, [210, 120]));
+  assert.equal(slider.value, "120");
+});
+
+
+test("puts the outlet switch and available vacuum actions next to device names", async (t) => {
+  t.after(cleanup);
+  let plug = { entity_id: "switch.outlet", name: "Gniazdko", power_control: true, state: "off" };
+  let vacuum = { entity_id: "vacuum.test", name: "H40", power_control: false, state: "docked", vacuum_actions: ["start"] };
+  const commands = [];
+  t.mock.method(globalThis, "fetch", async (path, request) => {
+    if (path.endsWith("/devices")) return Response.json([plug, vacuum]);
+    commands.push([path.split("/").at(-1), JSON.parse(request.body)]);
+    const device = path.endsWith("/power") ? (plug = { ...plug, state: "on" }) :
+      (vacuum = { ...vacuum, state: "cleaning", vacuum_actions: ["pause", "stop", "return_to_base"] });
+    return Response.json({ confirmed: true, device });
+  });
+
+  render(createElement(SmartHomePage));
+  const toggle = await screen.findByRole("switch", { name: "Gniazdko · Zasilanie" });
+  assert.equal(toggle.closest("header"), screen.getByRole("heading", { name: "Gniazdko" }).closest("header"));
+  assert.equal(toggle.getAttribute("aria-checked"), "false");
+  fireEvent.click(toggle);
+  await waitFor(() => assert.equal(toggle.getAttribute("aria-checked"), "true"));
+  assert.equal(screen.queryByText("Włączone"), null);
+  const start = screen.getByRole("button", { name: "H40 · Rozpocznij sprzątanie" });
+  assert.equal(start.closest("header"), screen.getByRole("heading", { name: "H40" }).closest("header"));
+  fireEvent.click(start);
+  await screen.findByRole("button", { name: "H40 · Wróć do bazy" });
+  assert.deepEqual(commands, [["power", { state: "on" }], ["vacuum", { action: "start" }]]);
+});
+
+
+test("opens live device details from the name and carries the device to history", async (t) => {
+  t.after(cleanup);
+  const paths = [];
+  t.mock.method(globalThis, "fetch", async path => {
+    paths.push(path);
+    if (path.endsWith("/devices")) return Response.json([
+      { entity_id: "light.test", name: "Lampa", state: "on", power_control: true },
+      { entity_id: "vacuum.test", name: "H40", state: "docked", power_control: false, vacuum_actions: ["start"] },
+    ]);
+    if (path.endsWith("/details")) return Response.json({
+      state: "docked", last_changed: "2026-12-03T08:30:00Z", last_updated: null,
+      color_mode: null, effect: null,
+      readings: [{ entity_id: "sensor.battery", name: "Akumulator", state: "100", unit: "%" }],
+    });
+    return Response.json([]);
+  });
+
+  render(createElement(SmartHomePage));
+  const name = await screen.findByRole("button", { name: "H40", exact: true });
+  assert.equal(paths.some(path => path.endsWith("/details")), false);
+  fireEvent.click(name);
+  const dialog = await screen.findByRole("dialog", { name: "H40" });
+  await within(dialog).findByText("100 %");
+  assert.ok(within(dialog).getByText("Akumulator"));
+  assert.ok(within(dialog).getByText("Ostatnia zmiana stanu"));
+  assert.ok(paths.some(path => path.endsWith("/vacuum.test/details")));
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Historia" }));
+  await waitFor(() => assert.equal(screen.queryByRole("dialog"), null));
+  await waitFor(() => assert.equal(screen.getByRole("combobox", { name: "Urządzenie" }).value, "vacuum.test"));
+  assert.ok(paths.some(path => path.includes("device_id=vacuum.test")));
+});
+
+
+test("refreshes silently and ignores stale device reads after a command", async (t) => {
+  const visibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+  t.after(() => {
+    cleanup();
+    if (visibility) Object.defineProperty(document, "visibilityState", visibility);
+    else Reflect.deleteProperty(document, "visibilityState");
+  });
+  const device = { entity_id: "switch.outlet", name: "Gniazdko", power_control: true, state: "on" };
+  const oldRead = Promise.withResolvers();
+  let staleSignal;
+  let reads = 0;
+  const writes = [];
+  t.mock.method(globalThis, "fetch", async (path, request) => {
+    if (path.endsWith("/devices")) {
+      reads += 1;
+      if (reads === 1) return Response.json([device]);
+      staleSignal = request.signal;
+      return oldRead.promise;
+    }
+    writes.push(JSON.parse(request.body));
+    return Response.json({ confirmed: true, device: { ...device, state: "off" } });
+  });
+
+  render(createElement(SmartHomePage));
+  const toggle = await screen.findByRole("switch", { name: "Gniazdko · Zasilanie" });
+  const refresh = screen.getByRole("button", { name: "Odśwież" });
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() => assert.equal(reads, 2));
+  assert.equal(toggle.disabled, false);
+  assert.equal(refresh.disabled, false);
+
+  fireEvent.click(toggle);
+  await waitFor(() => assert.equal(toggle.getAttribute("aria-checked"), "false"));
+  assert.equal(staleSignal.aborted, true);
+  assert.deepEqual(writes, [{ state: "off" }]);
+  await act(async () => oldRead.resolve(Response.json([device])));
+  assert.equal(toggle.getAttribute("aria-checked"), "false");
+});
+
+
+test("lists scenes and sends activation using the configured scene ID", async (t) => {
+  t.after(cleanup);
+  const actions = [];
+  t.mock.method(globalThis, "fetch", async (path, request) => {
+    if (path.endsWith("/devices")) return Response.json([]);
+    if (path.endsWith("/scenes")) return Response.json([{ id: "evening", name: "Wieczór", available: true }]);
+    actions.push([path, request.method]);
+    return Response.json({ accepted: true });
+  });
+  render(createElement(SmartHomePage));
+  fireEvent.click(await screen.findByRole("tab", { name: "Sceny" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Wieczór" }));
+  await screen.findByText("Home Assistant przyjął polecenie sceny.");
+  assert.deepEqual(actions, [["/api/v1/smart-home/scenes/evening/activate", "POST"]]);
+});
+
+
+test("renders camera detections and does not print encoded event states as sensor values", async (t) => {
+  t.after(cleanup);
+  t.mock.method(globalThis, "fetch", async path => path.endsWith("/devices") ? Response.json([
+    { entity_id: "switch.camera", name: "Monitoring", state: "on", power_control: true, device_type: "camera" },
+  ]) : Response.json([{ kind: "event", label: "Wykrycie ruchu", points: [
+    { at: "2026-12-03T08:30:00Z", state: "detected" },
+  ] }]));
+  render(createElement(SmartHomePage));
+  await screen.findByText("Home Assistant · online");
+  fireEvent.click(screen.getByRole("tab", { name: "Historia" }));
+  assert.ok(await screen.findByText("Wykrycie ruchu"));
+  assert.ok(screen.getByText("Wykryto"));
+  assert.equal(screen.queryByText("detected"), null);
+});

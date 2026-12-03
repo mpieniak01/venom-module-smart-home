@@ -1,34 +1,26 @@
 {
   "schema_version": 1,
-  "module_id": "google_home_bridge",
-  "display_name": "Google Home",
+  "module_id": "smart_home",
+  "display_name": "Smart Home",
   "backend": {
-    "router_import": "venom_module_google_home.api.routes:router",
-    "feature_flag": "FEATURE_GOOGLE_HOME_BRIDGE",
+    "router_import": "venom_module_smart_home.api.smart_home:router",
     "module_api_version": "1.0.0",
-    "min_core_version": "1.5.0",
+    "min_core_version": "1.6.0",
     "data_policy": {
       "storage_mode": "core_prefixed",
       "mutation_guard": "core_environment_policy",
-      "state_files": [
-        "runtime-state.json",
-        "commands-state.json",
-        "audit-state.json",
-        "devices-cache.json",
-        "bridge-state.json",
-        "layout-state.json"
-      ]
+      "state_files": []
     }
   },
   "frontend": {
-    "feature_flag": "NEXT_PUBLIC_FEATURE_GOOGLE_HOME_BRIDGE",
-    "nav_path": "/google-home",
-    "nav_label": "Google Home",
+    "feature_flag": "NEXT_PUBLIC_FEATURE_SMART_HOME",
+    "nav_path": "/smart-home",
+    "nav_label": "Smart Home",
     "nav_labels": {
-      "pl": "Google Home",
-      "en": "Google Home",
-      "de": "Google Home"
+      "pl": "Smart Home",
+      "en": "Smart Home",
+      "de": "Smart Home"
     },
-    "component_import": "../../../modules/venom-module-google-home/web-next/page"
+    "component_import": "../../../modules/venom-module-smart-home/web-next/page"
   }
 }
