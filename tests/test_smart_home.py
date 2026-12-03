@@ -543,13 +543,17 @@ def test_television_controls_only_configured_entities(smart_home_client):
         "entity_id": tv, "name": "Philips",
         "television": {"apps": apps, "remote": remote, "music_script": "script.tv_music"},
     })
+    config["devices"][-1]["television"]["app_allowlist"] = ["Netflix", "YouTube", "Missing"]
     config_path.write_text(json.dumps(config))
     home["detail_states"] = {
         tv: {
             "state": "buffering",
             "attributes": {"supported_features": 1032, "is_volume_muted": False},
         },
-        apps: {"state": "unknown", "attributes": {"options": ["Netflix", "YouTube", None]}},
+        apps: {
+            "state": "unknown",
+            "attributes": {"options": ["YouTube", "Disney+", "Netflix", None]},
+        },
         remote: {"state": "off"},
     }
     observed = client.get(ROOT).json()[-1]["television"]
@@ -564,7 +568,7 @@ def test_television_controls_only_configured_entities(smart_home_client):
         f"{ROOT}/{LIGHT}/television", json={"action": "volume_up"}, headers=ORIGIN,
     ).status_code == 403
     assert client.post(
-        url, json={"action": "app", "option": "Other"}, headers=ORIGIN).status_code == 422
+        url, json={"action": "app", "option": "Disney+"}, headers=ORIGIN).status_code == 422
     assert client.post(
         url, json={"action": "music", "entity_id": "script.other"}, headers=ORIGIN,
     ).status_code == 422

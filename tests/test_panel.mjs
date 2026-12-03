@@ -303,13 +303,15 @@ test("TV sends only its supported controls and shows Home Assistant acceptance",
   render(createElement(SmartHomePage));
   fireEvent.click(await screen.findByRole("button", { name: "Głośniej" }));
   await screen.findByText("Home Assistant przyjął polecenie.");
-  const apps = screen.getByRole("combobox", { name: "Aplikacja TV" });
-  fireEvent.change(apps, { target: { value: "Netflix" } });
-  assert.equal(apps.value, "Netflix");
-  assert.deepEqual(commands, [{ action: "volume_up" }]);
-  fireEvent.click(screen.getByRole("button", { name: "Uruchom" }));
+  const apps = screen.getByRole("group", { name: "Aplikacja TV" });
+  assert.equal(within(apps).getAllByRole("button").length, 2);
+  assert.ok(within(apps).getByRole("button", { name: "YouTube", exact: true }));
+  assert.equal(screen.queryByRole("combobox", { name: "Aplikacja TV" }), null);
+  const netflix = within(apps).getByRole("button", { name: "Netflix" });
+  netflix.focus();
+  fireEvent.click(netflix);
   await waitFor(() => assert.deepEqual(commands.at(-1), { action: "app", option: "Netflix" }));
-  assert.equal(apps.value, "Netflix");
+  assert.equal(document.activeElement, netflix);
   await waitFor(() => assert.equal(screen.getByRole("button", { name: "Wycisz" }).disabled, false));
   fireEvent.click(screen.getByRole("button", { name: "Wycisz" }));
   await screen.findByRole("button", { name: "Wyłącz wyciszenie" });
@@ -323,7 +325,7 @@ test("TV sends only its supported controls and shows Home Assistant acceptance",
 
 test("TV remote keeps direction keys ordered and handles Enter only within the pad", async (t) => {
   t.after(cleanup);
-  const television = { volume_step: false, muted: null, apps: ["Netflix"], music: false, remote: true };
+  const television = { volume_step: false, muted: null, apps: ["Netflix", "YouTube", "Prime Video"], music: false, remote: true };
   const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
   const requests = [];
   const first = Promise.withResolvers();
@@ -356,7 +358,7 @@ test("TV remote keeps direction keys ordered and handles Enter only within the p
 
 test("a rejected app launch keeps the choice, focus and other TV controls available", async (t) => {
   t.after(cleanup);
-  const television = { volume_step: true, muted: false, apps: ["Netflix", "Disney+"], music: true, remote: true };
+  const television = { volume_step: true, muted: false, apps: ["Netflix", "Disney+", "YouTube"], music: true, remote: true };
   const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
   t.mock.method(globalThis, "fetch", async (path) => path.endsWith("/devices")
     ? Response.json([tv])

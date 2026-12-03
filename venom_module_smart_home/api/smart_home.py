@@ -27,6 +27,7 @@ LightId = Annotated[str, Field(pattern=r"^light\.[a-z0-9_]+$")]
 SelectId = Annotated[str, Field(pattern=r"^select\.[a-z0-9_]+$")]
 RemoteId = Annotated[str, Field(pattern=r"^remote\.[a-z0-9_]+$")]
 ScriptId = Annotated[str, Field(pattern=r"^script\.[a-z0-9_]+$")]
+AppName = Annotated[str, Field(min_length=1, max_length=100)]
 SceneId = Annotated[str, Field(pattern=r"^scene\.[a-z0-9_]+$")]
 SceneKey = Annotated[str, Field(pattern=r"^[a-z0-9_]{1,60}$")]
 DeviceType = Literal["camera", "outlet"]
@@ -70,6 +71,7 @@ class DetailEntityConfig(BaseModel):
 class TelevisionConfig(BaseModel):
     remote: RemoteId | None = None
     apps: SelectId | None = None
+    app_allowlist: list[AppName] | None = Field(default=None, max_length=100)
     music_script: ScriptId | None = None
 
 
@@ -253,7 +255,7 @@ class MuteCommand(TelevisionCommand):
 
 class AppCommand(TelevisionCommand):
     action: Literal["app"]
-    option: Annotated[str, Field(min_length=1, max_length=100)]
+    option: AppName
 
 
 class RemoteCommand(TelevisionCommand):
@@ -450,6 +452,8 @@ async def read_television(
             apps = [
                 option for option in options if isinstance(option, str) and 1 <= len(option) <= 100
             ]
+    if television.app_allowlist is not None:
+        apps = [name for name in dict.fromkeys(television.app_allowlist) if name in apps]
     remote = None
     if television.remote:
         remote_state, _ = await read_entity(client, television.remote)
