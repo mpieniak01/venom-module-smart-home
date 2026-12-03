@@ -192,8 +192,9 @@ export default function SmartHomePage() {
       refreshRequest.current = null;
       setRefreshing(false);
     }
+    const reportInCard = command.endpoint === "television" && command.data.action === "app";
     setPending(device.entity_id);
-    setFeedback(undefined);
+    if (!reportInCard) setFeedback(undefined);
     try {
       const result = await fetch(`${api}/devices/${encodeURIComponent(device.entity_id)}/${command.endpoint}`, {
         method: "POST",
@@ -203,7 +204,7 @@ export default function SmartHomePage() {
       if (!result.ok) {
         const connectionIssue = await readConnectionIssue(result);
         if (connectionIssue) setIssue(connectionIssue);
-        else setFeedback("action");
+        else if (!reportInCard) setFeedback("action");
         return false;
       }
       const action: PowerResult = await result.json();
@@ -216,7 +217,7 @@ export default function SmartHomePage() {
           light: { ...item.light, member_brightness: { ...item.light.member_brightness, [device.entity_id]: level } },
         };
       }));
-      if (!action.confirmed) setFeedback(action.accepted ? "accepted" : "pending");
+      if (!action.confirmed && !reportInCard) setFeedback(action.accepted ? "accepted" : "pending");
       return action.confirmed || action.accepted;
     } catch {
       setIssue("venom");

@@ -676,7 +676,12 @@ async def control_television(
             data = {}
         else:
             raise HTTPException(422, detail="television_action_unsupported")
-        await query(client, "POST", f"services/{service}", json=data, timeout=30.0)
+        try:
+            await query(client, "POST", f"services/{service}", json=data, timeout=30.0)
+        except HTTPException as exc:
+            if isinstance(request, AppCommand) and exc.detail == "home_assistant_error":
+                raise HTTPException(502, detail="television_app_launch_failed") from exc
+            raise
         if isinstance(request, MuteCommand):
             result = await confirm(
                 client, device, lambda observed: observed.television is not None

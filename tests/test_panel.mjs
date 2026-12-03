@@ -303,8 +303,13 @@ test("TV sends only its supported controls and shows Home Assistant acceptance",
   render(createElement(SmartHomePage));
   fireEvent.click(await screen.findByRole("button", { name: "Głośniej" }));
   await screen.findByText("Home Assistant przyjął polecenie.");
-  fireEvent.change(screen.getByRole("combobox", { name: "Aplikacja TV" }), { target: { value: "Netflix" } });
+  const apps = screen.getByRole("combobox", { name: "Aplikacja TV" });
+  fireEvent.change(apps, { target: { value: "Netflix" } });
+  assert.equal(apps.value, "Netflix");
+  assert.deepEqual(commands, [{ action: "volume_up" }]);
+  fireEvent.click(screen.getByRole("button", { name: "Uruchom" }));
   await waitFor(() => assert.deepEqual(commands.at(-1), { action: "app", option: "Netflix" }));
+  assert.equal(apps.value, "Netflix");
   await waitFor(() => assert.equal(screen.getByRole("button", { name: "Wycisz" }).disabled, false));
   fireEvent.click(screen.getByRole("button", { name: "Wycisz" }));
   await screen.findByRole("button", { name: "Wyłącz wyciszenie" });
@@ -346,4 +351,26 @@ test("TV remote keeps direction keys ordered and handles Enter only within the p
   await waitFor(() => assert.equal(screen.getByRole("combobox", { name: "Aplikacja TV" }).disabled, false));
   fireEvent.click(screen.getByRole("button", { name: "Wstecz" }));
   await waitFor(() => assert.deepEqual(requests.at(-1), { action: "remote", key: "back" }));
+});
+
+
+test("a rejected app launch keeps the choice, focus and other TV controls available", async (t) => {
+  t.after(cleanup);
+  const television = { volume_step: true, muted: false, apps: ["Netflix", "Disney+"], music: true, remote: true };
+  const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
+  t.mock.method(globalThis, "fetch", async (path) => path.endsWith("/devices")
+    ? Response.json([tv])
+    : Response.json({ detail: "television_app_launch_failed" }, { status: 502 }));
+
+  render(createElement(SmartHomePage));
+  const apps = await screen.findByRole("combobox", { name: "Aplikacja TV" });
+  fireEvent.change(apps, { target: { value: "Disney+" } });
+  const launch = screen.getByRole("button", { name: "Uruchom" });
+  launch.focus();
+  fireEvent.click(launch);
+  await screen.findByText("Nie udało się uruchomić aplikacji. Możesz otworzyć ją pilotem.");
+  assert.equal(apps.value, "Disney+");
+  assert.equal(document.activeElement, launch);
+  assert.equal(screen.getByRole("button", { name: "OK" }).disabled, false);
+  assert.ok(screen.getByText("Home Assistant · online"));
 });

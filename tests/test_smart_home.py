@@ -41,6 +41,8 @@ def smart_home_client(tmp_path, monkeypatch):
             return httpx.Response(200, json=home.get("history", []))
         if request.method == "POST":
             home["commands"].append((request.url.path, json.loads(request.content)))
+            if home.get("reject_app") and request.url.path.endswith("select_option"):
+                return httpx.Response(500)
             if home["confirm"]:
                 data = json.loads(request.content)
                 if "/services/vacuum/" in request.url.path:
@@ -605,3 +607,8 @@ def test_television_controls_only_configured_entities(smart_home_client):
     assert client.post(
         url, json={"action": "remote", "key": "ok"}, headers=ORIGIN,
     ).status_code == 422
+    home["detail_states"][apps]["state"] = "unknown"
+    home["reject_app"] = True
+    failure = client.post(url, json={"action": "app", "option": "Netflix"}, headers=ORIGIN)
+    assert failure.status_code == 502
+    assert failure.json() == {"detail": "television_app_launch_failed"}
