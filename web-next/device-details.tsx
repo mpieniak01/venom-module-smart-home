@@ -57,7 +57,7 @@ function RangeField({ icon, label, name, value, display, min, max, gradient, onC
         <span className="whitespace-nowrap font-medium tabular-nums text-theme-primary">{display}</span>
       </span>
       <span className="relative flex items-center" style={{ height: 40 }}>
-        <span aria-hidden className="pointer-events-none absolute inset-x-0 overflow-hidden rounded-full bg-theme-overlay-strong" style={{ height: 8 }}>
+        <span data-smart-home-range-track aria-hidden className="pointer-events-none absolute inset-x-0 h-2 overflow-hidden rounded-full bg-theme-overlay-strong">
           {gradient ? <span className="block h-full" style={{ background: "linear-gradient(90deg, #f59e0b, #fffbeb, #7dd3fc)" }} /> :
             <span className="block h-full rounded-full bg-violet-500" style={{ width: fill + "%" }} />}
         </span>
@@ -121,7 +121,7 @@ export function LightDetails({ light, name, devices, disabled, busy, copy, submi
     brightnessPercent(level) + "–" + brightnessPercent(high) + "%" : brightnessPercent(level) + "%";
 
   return (
-    <fieldset disabled={disabled} className="space-y-2 rounded-xl border border-theme bg-theme-overlay p-3 disabled:opacity-60">
+    <fieldset data-smart-home-light-controls disabled={disabled} className="space-y-2 rounded-xl border border-theme bg-theme-overlay p-3 disabled:opacity-60">
       {light.brightness_supported && (
         <div>
           <RangeField icon={<Sun className="size-4 text-amber-400" aria-hidden />} label={copy.brightness} name={name}

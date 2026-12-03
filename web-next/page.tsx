@@ -251,6 +251,16 @@ export default function SmartHomePage() {
             flex-direction: row-reverse;
             justify-content: flex-end;
           }
+          [data-smart-home-device-label] {
+            order: -1;
+          }
+          [data-smart-home-light-controls] {
+            margin-inline: -0.25rem;
+            padding-inline: 0.25rem;
+          }
+          [data-smart-home-range-track] {
+            height: 10px;
+          }
         }
       `}</style>
       <header className="flex items-center justify-between gap-2 sm:gap-4">

@@ -158,7 +158,9 @@ export function DeviceInfo({ device, devices, copy, language, states, onHistory,
         <DialogTrigger asChild>
           <button type="button" title={copy.moreInfo.title}
             className="inline-flex max-w-full items-center gap-1 rounded text-left hover:text-violet-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-400">
-            {icon}{device.name}<ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-theme-muted" />
+            {icon}
+            <span data-smart-home-device-label>{device.name}</span>
+            <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-theme-muted" />
           </button>
         </DialogTrigger>
       </h2>
