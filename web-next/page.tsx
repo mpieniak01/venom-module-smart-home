@@ -389,8 +389,25 @@ export default function SmartHomePage() {
                         disabled={Boolean(issue) || device.state !== "on"} busy={Boolean(pending)}
                         submit={command => submit(device, command)} />
                     )}
+                    {device.television && (
+                      <TelevisionDetails television={device.television} disabled={controlDisabled} copy={details.television}
+                        submit={command => submit(device, command)} />
+                    )}
+                    {device.television?.remote != null && (
+                      <TelevisionRemote copy={details.remote} offline={Boolean(issue) || !device.television.remote}
+                        busy={Boolean(pending)}
+                        submit={command => submit(device, command)} />
+                    )}
+                    {vacuum && <p className="text-sm text-theme-secondary">{issue ? "—" : state}</p>}
+                    {device.vacuum_mode && <VacuumMode device={device} disabled={controlDisabled} copy={details}
+                      submit={command => submit(device, command)} />}
+                    {device.purifier && (
+                      <PurifierDetails purifier={device.purifier} copy={details} reachable={!issue}
+                        disabled={controlDisabled || device.state !== "on"}
+                        submit={command => submit(device, command)} />
+                    )}
                     {ambilight && (
-                      <div className="space-y-2 border-b border-theme pb-3">
+                      <div className="space-y-2 border-t border-theme pt-3">
                         <div className="flex items-center gap-3">
                           {ambilight.power_control && (
                             <Switch checked={!issue && ambilight.state === "on"}
@@ -413,23 +430,6 @@ export default function SmartHomePage() {
                             submit={command => submit(ambilight, command)} />
                         )}
                       </div>
-                    )}
-                    {device.television && (
-                      <TelevisionDetails television={device.television} disabled={controlDisabled} copy={details.television}
-                        submit={command => submit(device, command)} />
-                    )}
-                    {device.television?.remote != null && (
-                      <TelevisionRemote copy={details.remote} offline={Boolean(issue) || !device.television.remote}
-                        busy={Boolean(pending)}
-                        submit={command => submit(device, command)} />
-                    )}
-                    {vacuum && <p className="text-sm text-theme-secondary">{issue ? "—" : state}</p>}
-                    {device.vacuum_mode && <VacuumMode device={device} disabled={controlDisabled} copy={details}
-                      submit={command => submit(device, command)} />}
-                    {device.purifier && (
-                      <PurifierDetails purifier={device.purifier} copy={details} reachable={!issue}
-                        disabled={controlDisabled || device.state !== "on"}
-                        submit={command => submit(device, command)} />
                     )}
                   </div>
                 )}
