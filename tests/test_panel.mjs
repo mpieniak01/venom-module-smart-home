@@ -388,6 +388,33 @@ test("TV sends only its supported controls and shows Home Assistant acceptance",
 });
 
 
+test("shows TV power while playing and disables directions Home Assistant does not support", async (t) => {
+  t.after(cleanup);
+  const power = { state: "on", can_turn_on: false, can_turn_off: true };
+  const tv = {
+    entity_id: "media_player.philips", name: "Philips", state: "playing", power_control: true,
+    television: { power, volume_step: true, muted: null, apps: [], music: false },
+  };
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (path, request) => {
+    if (path.endsWith("/devices")) return Response.json([tv]);
+    sent.push([path, JSON.parse(request.body)]);
+    return Response.json({
+      device: { ...tv, state: "off", television: { ...tv.television, power: { ...power, state: "off" } } },
+      confirmed: true,
+    });
+  });
+  render(createElement(SmartHomePage));
+  const toggle = await screen.findByRole("switch", { name: "Philips · Zasilanie" });
+  assert.equal(toggle.getAttribute("aria-checked"), "true");
+  assert.equal(toggle.disabled, false);
+  fireEvent.click(toggle);
+  await waitFor(() => assert.equal(toggle.getAttribute("aria-checked"), "false"));
+  assert.equal(toggle.disabled, true);
+  assert.deepEqual(sent, [["/api/v1/smart-home/devices/media_player.philips/power", { state: "off" }]]);
+});
+
+
 test("groups Ambilight in the TV card and sends its commands to the light", async (t) => {
   t.after(cleanup);
   const light = {

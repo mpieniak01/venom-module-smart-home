@@ -322,7 +322,13 @@ export default function SmartHomePage() {
           const Icon = device.television ? Tv : camera ? Camera : device.entity_id.startsWith("light.") ? Lightbulb :
             device.entity_id.startsWith("switch.") ? Plug : Fan;
           const state = copy.states[device.state as keyof typeof copy.states] ?? device.state;
-          const powerAvailable = device.state === "on" || device.state === "off";
+          const tvPower = device.television?.power;
+          const powerState = device.television ? tvPower?.state : device.state;
+          const powerOn = powerState === "on";
+          const powerAvailable = powerOn || powerState === "off";
+          const powerSupported = !device.television || Boolean(tvPower?.can_turn_on || tvPower?.can_turn_off);
+          const powerActionAvailable = !device.television || (powerOn ? tvPower?.can_turn_off : tvPower?.can_turn_on);
+          const showPower = device.power_control && powerSupported;
           const controlDisabled = Boolean(issue || pending);
           const hasExtraControls = Boolean(
             (device.light && device.power_control) || device.television || device.vacuum_mode || device.purifier ||
@@ -337,17 +343,17 @@ export default function SmartHomePage() {
                 <header className="space-y-1">
                   <div data-smart-home-device-heading className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                     <DeviceInfo device={device} devices={devices} copy={details} language={language} states={copy.states}
-                      icon={<Icon className={!issue && device.state === "on" ? "h-5 w-5 shrink-0 text-amber-400" : "h-5 w-5 shrink-0 text-theme-muted"} aria-hidden />}
+                      icon={<Icon className={!issue && powerOn ? "h-5 w-5 shrink-0 text-amber-400" : "h-5 w-5 shrink-0 text-theme-muted"} aria-hidden />}
                       onHistory={() => {
                         setHistoryDevice(device.entity_id);
                         setTab("history");
                         window.setTimeout(() => tabsRef.current[1]?.focus(), 0);
                       }} />
                     <div data-smart-home-device-actions className="flex items-center gap-2">
-                      {device.power_control && (
-                        <Switch checked={!issue && device.state === "on"} aria-label={device.name + " · " + (camera ? details.cameraStatus : details.power)}
-                          disabled={controlDisabled || !powerAvailable}
-                          style={!issue && powerAvailable ? { opacity: 1 } : undefined}
+                      {showPower && (
+                        <Switch checked={!issue && powerOn} aria-label={device.name + " · " + (camera ? details.cameraStatus : details.power)}
+                          disabled={controlDisabled || !powerAvailable || !powerActionAvailable}
+                          style={!issue && powerAvailable && powerActionAvailable ? { opacity: 1 } : undefined}
                           onCheckedChange={on => void submit(device, { endpoint: "power", data: { state: on ? "on" : "off" } })} />
                       )}
                       <VacuumActions device={device} disabled={controlDisabled} copy={details}
@@ -362,7 +368,7 @@ export default function SmartHomePage() {
                       )}
                     </div>
                   </div>
-                  {(!device.power_control || !powerAvailable) && (
+                  {(!showPower || !powerAvailable) && (
                     <p className="text-sm text-theme-secondary">
                       {camera && device.device_type === "camera" && details.cameraStatus + " · "}{issue ? "—" : state}
                     </p>

@@ -159,7 +159,14 @@ class PurifierState(SelectState):
     measurements: dict[Metric, Measurement]
 
 
+class TelevisionPower(BaseModel):
+    state: Literal["on", "off"] | None
+    can_turn_on: bool
+    can_turn_off: bool
+
+
 class TelevisionState(BaseModel):
+    power: TelevisionPower
     ambilight: LightId | None = None
     remote: bool | None = None
     volume_step: bool
@@ -450,10 +457,11 @@ async def read_purifier(client: httpx.AsyncClient, purifier: PurifierConfig) -> 
 async def read_television(
     client: httpx.AsyncClient, television: TelevisionConfig, state: str, attributes: dict,
 ) -> TelevisionState:
-    # Home Assistant MediaPlayerEntityFeature: VOLUME_STEP and VOLUME_MUTE.
-    features = attributes.get("supported_features")
-    if type(features) is not int or state not in {"on", "playing", "paused", "idle", "buffering"}:
-        features = 0
+    # Home Assistant MediaPlayerEntityFeature: TURN_ON, TURN_OFF, VOLUME_STEP and VOLUME_MUTE.
+    supported = attributes.get("supported_features")
+    features = supported if type(supported) is int else 0
+    active = state in {"on", "playing", "paused", "idle", "buffering"}
+    power_state = "on" if active else "off" if state in {"off", "standby"} else None
     muted = attributes.get("is_volume_muted")
     apps = []
     if television.apps:
@@ -471,10 +479,13 @@ async def read_television(
         remote_state, _ = await read_entity(client, television.remote)
         remote = remote_state in {"on", "off"}
     return TelevisionState(
+        power=TelevisionPower(
+            state=power_state, can_turn_on=bool(features & 128), can_turn_off=bool(features & 256),
+        ),
         ambilight=television.ambilight,
         remote=remote,
-        volume_step=bool(features & 1024),
-        muted=muted if features & 8 and isinstance(muted, bool) else None,
+        volume_step=active and bool(features & 1024),
+        muted=muted if active and features & 8 and isinstance(muted, bool) else None,
         apps=apps,
         music=television.music_script is not None,
         youtube_link=television.youtube_player is not None,
@@ -565,24 +576,38 @@ async def device_info(entity_id: EntityId, response: Response) -> DeviceInfo:
     )
 
 
+def observed_power_state(device: DeviceState) -> str | None:
+    if device.television is not None:
+        return device.television.power.state
+    return device.state
+
+
 @router.post("/devices/{entity_id}/power")
 async def set_power(entity_id: str, request: PowerRequest) -> PowerResult:
     config, token = load_config()
     device = configured_device(config, entity_id)
     domain = device.entity_id.split(".", 1)[0]
-    if not device.power_control or domain not in {"light", "switch"}:
+    if not device.power_control or domain not in {"light", "switch", "media_player"}:
         raise HTTPException(403, detail="power_not_allowed")
     async with home_assistant_client(token) as client:
         current = await read_device(client, device)
-        if current.state == request.state:
+        state = observed_power_state(current)
+        if state == request.state:
             return PowerResult(device=current, confirmed=True)
-        if current.state not in {"on", "off"}:
+        if state not in {"on", "off"}:
             raise HTTPException(409, detail="device_unavailable")
+        if current.television is not None:
+            power = current.television.power
+            supported = power.can_turn_on if request.state == "on" else power.can_turn_off
+            if not supported:
+                raise HTTPException(422, detail="power_action_unsupported")
         await query(
             client, "POST", f"services/{domain}/turn_{request.state}",
             json={"entity_id": device.entity_id},
         )
-        return await confirm(client, device, lambda observed: observed.state == request.state)
+        return await confirm(
+            client, device, lambda observed: observed_power_state(observed) == request.state,
+        )
 
 
 @router.post("/devices/{entity_id}/vacuum")

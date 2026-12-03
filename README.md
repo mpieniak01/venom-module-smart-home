@@ -127,12 +127,14 @@ encji do własnego rejestru Home Assistant. `app_allowlist` ogranicza wystawione
 do podanych nazw i kolejności. Jedna lub dwie dostępne aplikacje pojawiają się jako kafelki.
 Pole `ambilight` w sekcji `television` grupuje wskazane światło w karcie telewizora.
 Encję światła nadal dodaj do `devices`, aby zachować sterowanie i historię.
+Przełącznik zasilania telewizora wymaga `power_control: true` i obsługi danej akcji przez encję w Home Assistancie.
 
 ```json
 [
   {
     "entity_id": "media_player.55pml9019_12",
     "name": "Philips TV",
+    "power_control": true,
     "television": {
       "remote": "remote.55pml9019_12",
       "ambilight": "light.55pml9019_12_ambilight",

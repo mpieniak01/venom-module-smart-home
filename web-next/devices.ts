@@ -26,6 +26,7 @@ export type Device = {
   energy_history?: boolean;
   light?: Light | null;
   television?: {
+    power?: { state: "on" | "off" | null; can_turn_on: boolean; can_turn_off: boolean };
     ambilight?: string | null;
     remote?: boolean | null;
     volume_step: boolean;
