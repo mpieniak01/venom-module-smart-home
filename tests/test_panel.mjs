@@ -233,6 +233,15 @@ test("puts the outlet switch and available vacuum actions next to device names",
   fireEvent.click(toggle);
   await waitFor(() => assert.equal(toggle.getAttribute("aria-checked"), "true"));
   assert.equal(screen.queryByText("Włączone"), null);
+  const disclosure = screen.getByRole("button", { name: "H40 · Sterowanie" });
+  const panel = document.getElementById(disclosure.getAttribute("aria-controls"));
+  assert.equal(disclosure.getAttribute("aria-expanded"), "false");
+  assert.ok(panel.classList.contains("hidden"));
+  assert.equal(screen.getByText("W bazie").parentElement, panel);
+  fireEvent.click(disclosure);
+  assert.equal(disclosure.getAttribute("aria-expanded"), "true");
+  assert.equal(panel.classList.contains("hidden"), false);
+
   const start = screen.getByRole("button", { name: "H40 · Rozpocznij sprzątanie" });
   assert.equal(start.closest("header"), screen.getByRole("heading", { name: "H40" }).closest("header"));
   fireEvent.click(start);

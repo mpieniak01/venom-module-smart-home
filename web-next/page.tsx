@@ -241,6 +241,7 @@ export default function SmartHomePage() {
           [data-smart-home-device-heading] {
             flex-direction: row-reverse;
             flex-wrap: nowrap;
+            min-height: 2.75rem;
           }
           [data-smart-home-device-actions] {
             flex: 0 0 auto;
@@ -319,6 +320,7 @@ export default function SmartHomePage() {
           const ambilight = devicesById.get(device.television?.ambilight ?? "");
           const ambilightPowerAvailable = ambilight?.state === "on" || ambilight?.state === "off";
           const camera = device.device_type === "camera" || device.entity_id.startsWith("camera.");
+          const vacuum = device.entity_id.startsWith("vacuum.");
           const Icon = device.television ? Tv : camera ? Camera : device.entity_id.startsWith("light.") ? Lightbulb :
             device.entity_id.startsWith("switch.") ? Plug : Fan;
           const state = copy.states[device.state as keyof typeof copy.states] ?? device.state;
@@ -331,7 +333,7 @@ export default function SmartHomePage() {
           const showPower = device.power_control && powerSupported;
           const controlDisabled = Boolean(issue || pending);
           const hasExtraControls = Boolean(
-            (device.light && device.power_control) || device.television || device.vacuum_mode || device.purifier ||
+            (device.light && device.power_control) || device.television || vacuum || device.purifier ||
             device.device_type === "camera"
           );
           const expanded = expandedDevice === device.entity_id;
@@ -339,7 +341,7 @@ export default function SmartHomePage() {
           return (
             <article key={device.entity_id}
               className="glass-panel flex items-start rounded-2xl p-3 sm:min-h-36 sm:p-5">
-              <div className="min-w-0 flex-1 space-y-2 sm:space-y-3">
+              <div className="min-w-0 flex-1">
                 <header className="space-y-1">
                   <div data-smart-home-device-heading className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                     <DeviceInfo device={device} devices={devices} copy={details} language={language} states={copy.states}
@@ -368,14 +370,15 @@ export default function SmartHomePage() {
                       )}
                     </div>
                   </div>
-                  {(!showPower || !powerAvailable) && (
+                  {!vacuum && (!showPower || !powerAvailable) && (
                     <p className="text-sm text-theme-secondary">
                       {camera && device.device_type === "camera" && details.cameraStatus + " · "}{issue ? "—" : state}
                     </p>
                   )}
                 </header>
                 {hasExtraControls && (
-                  <div id={controlsId} className={expanded ? "space-y-3" : "hidden space-y-3 lg:block"}>
+                  <div id={controlsId}
+                    className={`mt-2 space-y-3 sm:mt-3 ${expanded ? "" : "hidden lg:block"}`}>
                     {camera && device.device_type === "camera" && (
                       <p className="rounded-lg border border-theme bg-theme-overlay p-3 text-sm text-theme-muted">
                         {details.cameraUnavailable}
@@ -420,6 +423,7 @@ export default function SmartHomePage() {
                         busy={Boolean(pending)}
                         submit={command => submit(device, command)} />
                     )}
+                    {vacuum && <p className="text-sm text-theme-secondary">{issue ? "—" : state}</p>}
                     {device.vacuum_mode && <VacuumMode device={device} disabled={controlDisabled} copy={details}
                       submit={command => submit(device, command)} />}
                     {device.purifier && (
