@@ -72,6 +72,7 @@ class DetailEntityConfig(BaseModel):
 
 
 class TelevisionConfig(BaseModel):
+    ambilight: LightId | None = None
     remote: RemoteId | None = None
     apps: SelectId | None = None
     app_allowlist: list[AppName] | None = Field(default=None, max_length=100)
@@ -159,6 +160,7 @@ class PurifierState(SelectState):
 
 
 class TelevisionState(BaseModel):
+    ambilight: LightId | None = None
     remote: bool | None = None
     volume_step: bool
     muted: bool | None = None
@@ -469,6 +471,7 @@ async def read_television(
         remote_state, _ = await read_entity(client, television.remote)
         remote = remote_state in {"on", "off"}
     return TelevisionState(
+        ambilight=television.ambilight,
         remote=remote,
         volume_step=bool(features & 1024),
         muted=muted if features & 8 and isinstance(muted, bool) else None,

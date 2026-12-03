@@ -544,6 +544,7 @@ def test_television_controls_only_configured_entities(smart_home_client):
         "television": {"apps": apps, "remote": remote, "music_script": "script.tv_music"},
     })
     config["devices"][-1]["television"]["app_allowlist"] = ["Netflix", "YouTube", "Missing"]
+    config["devices"][-1]["television"]["ambilight"] = LIGHT
     config["devices"][-1]["television"]["youtube_player"] = "media_player.tv_youtube"
     config_path.write_text(json.dumps(config))
     home["detail_states"] = {
@@ -560,7 +561,7 @@ def test_television_controls_only_configured_entities(smart_home_client):
     observed = client.get(ROOT).json()[-1]["television"]
     assert observed == {
         "volume_step": True, "muted": False, "apps": ["Netflix", "YouTube"],
-        "music": True, "remote": True, "youtube_link": True,
+        "music": True, "remote": True, "youtube_link": True, "ambilight": LIGHT,
     }
 
     url = f"{ROOT}/{tv}/television"
@@ -611,7 +612,7 @@ def test_television_controls_only_configured_entities(smart_home_client):
     home["detail_states"][remote]["state"] = "unavailable"
     assert client.get(ROOT).json()[-1]["television"] == {
         "volume_step": False, "muted": None, "apps": [], "music": True, "remote": False,
-        "youtube_link": True,
+        "youtube_link": True, "ambilight": LIGHT,
     }
     assert client.post(
         url, json={"action": "volume_up"}, headers=ORIGIN,

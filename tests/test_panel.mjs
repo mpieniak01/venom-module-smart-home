@@ -388,6 +388,33 @@ test("TV sends only its supported controls and shows Home Assistant acceptance",
 });
 
 
+test("groups Ambilight in the TV card and sends its commands to the light", async (t) => {
+  t.after(cleanup);
+  const light = {
+    entity_id: "light.ambilight", name: "Ambilight", state: "off", power_control: true,
+  };
+  const tv = {
+    entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false,
+    television: { ambilight: light.entity_id, volume_step: true, muted: null, apps: [], music: false },
+  };
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (path, request) => {
+    if (path.endsWith("/devices")) return Response.json([tv, light]);
+    sent.push([path, JSON.parse(request.body)]);
+    return Response.json({ device: { ...light, state: "on" }, confirmed: true });
+  });
+
+  render(createElement(SmartHomePage));
+  const tvCard = (await screen.findByRole("heading", { name: "Philips" })).closest("article");
+  const power = within(tvCard).getByRole("switch", { name: "Ambilight · Zasilanie" });
+  assert.equal(screen.getAllByRole("article").length, 1);
+  assert.equal(power.getAttribute("aria-checked"), "false");
+  fireEvent.click(power);
+  await waitFor(() => assert.equal(power.getAttribute("aria-checked"), "true"));
+  assert.deepEqual(sent, [["/api/v1/smart-home/devices/light.ambilight/power", { state: "on" }]]);
+});
+
+
 test("TV remote keeps direction keys ordered and handles Enter only within the pad", async (t) => {
   t.after(cleanup);
   const television = { volume_step: false, muted: null, apps: ["Netflix", "YouTube", "Prime Video"], music: false, remote: true };

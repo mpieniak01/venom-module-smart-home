@@ -125,6 +125,8 @@ udostępnia go lokalny komponent Titan OS, który dla Netflixa i YouTube używa 
 Dodaj poniższe obiekty do tablicy `devices` w pliku `smart-home.json`. Dopasuj nazwy
 encji do własnego rejestru Home Assistant. `app_allowlist` ogranicza wystawione aplikacje
 do podanych nazw i kolejności. Jedna lub dwie dostępne aplikacje pojawiają się jako kafelki.
+Pole `ambilight` w sekcji `television` grupuje wskazane światło w karcie telewizora.
+Encję światła nadal dodaj do `devices`, aby zachować sterowanie i historię.
 
 ```json
 [
@@ -133,6 +135,7 @@ do podanych nazw i kolejności. Jedna lub dwie dostępne aplikacje pojawiają si
     "name": "Philips TV",
     "television": {
       "remote": "remote.55pml9019_12",
+      "ambilight": "light.55pml9019_12_ambilight",
       "apps": "select.philips_titan_os_aplikacje_aplikacja",
       "app_allowlist": ["Netflix", "YouTube"],
       "music_script": "script.philips_titan_youtube_music",

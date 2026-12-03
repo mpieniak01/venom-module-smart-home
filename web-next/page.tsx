@@ -231,6 +231,9 @@ export default function SmartHomePage() {
     }
   }
 
+  const devicesById = new Map(devices?.map(device => [device.entity_id, device]));
+  const groupedAmbilight = new Set(devices?.map(device => device.television?.ambilight));
+
   return (
     <section aria-labelledby="smart-home-heading" className="space-y-3 sm:space-y-6 sm:p-8">
       <style>{`
@@ -312,7 +315,9 @@ export default function SmartHomePage() {
       <section role="tabpanel" id="smart-home-panel-devices" aria-labelledby="smart-home-tab-devices"
         hidden={tab !== "devices"}>
       <div className="grid gap-2 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
-        {devices?.map((device) => {
+        {devices?.filter(device => !groupedAmbilight.has(device.entity_id)).map((device) => {
+          const ambilight = devicesById.get(device.television?.ambilight ?? "");
+          const ambilightPowerAvailable = ambilight?.state === "on" || ambilight?.state === "off";
           const camera = device.device_type === "camera" || device.entity_id.startsWith("camera.");
           const Icon = device.television ? Tv : camera ? Camera : device.entity_id.startsWith("light.") ? Lightbulb :
             device.entity_id.startsWith("switch.") ? Plug : Fan;
@@ -374,6 +379,31 @@ export default function SmartHomePage() {
                       <LightDetails key={issue ?? device.state} light={device.light} name={device.name} devices={devices} copy={details}
                         disabled={Boolean(issue) || device.state !== "on"} busy={Boolean(pending)}
                         submit={command => submit(device, command)} />
+                    )}
+                    {ambilight && (
+                      <div className="space-y-2 border-b border-theme pb-3">
+                        <div className="flex items-center gap-3">
+                          {ambilight.power_control && (
+                            <Switch checked={!issue && ambilight.state === "on"}
+                              aria-label={ambilight.name + " · " + details.power}
+                              disabled={controlDisabled || !ambilightPowerAvailable}
+                              style={!issue && ambilightPowerAvailable ? { opacity: 1 } : undefined}
+                              onCheckedChange={on => void submit(ambilight, {
+                                endpoint: "power", data: { state: on ? "on" : "off" },
+                              })} />
+                          )}
+                          <h3 className="text-sm font-semibold text-theme-primary">{ambilight.name}</h3>
+                        </div>
+                        {ambilight.state === "unavailable" && !issue && (
+                          <p className="text-xs text-theme-muted">{details.unavailable}</p>
+                        )}
+                        {ambilight.light && ambilight.power_control && (
+                          <LightDetails key={issue ?? ambilight.state} light={ambilight.light}
+                            name={ambilight.name} devices={devices} copy={details}
+                            disabled={Boolean(issue) || ambilight.state !== "on"} busy={Boolean(pending)}
+                            submit={command => submit(ambilight, command)} />
+                        )}
+                      </div>
                     )}
                     {device.television && (
                       <TelevisionDetails television={device.television} disabled={controlDisabled} copy={details.television}
