@@ -148,6 +148,64 @@ test("keeps slider input live while a command is pending and sends the latest se
 });
 
 
+test("opens one device's controls and reserves touch slider changes for horizontal drags", async (t) => {
+  t.after(cleanup);
+  const lamp = {
+    entity_id: "light.test", name: "Lampa", state: "on", power_control: true,
+    light: { brightness: 255, member_brightness: {}, brightness_supported: true,
+      rgb_supported: false, rgb: null, kelvin: null, min_kelvin: null, max_kelvin: null },
+  };
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (path, request) => {
+    if (path.endsWith("/devices")) {
+      return Response.json([lamp, { ...lamp, entity_id: "light.other", name: "Druga" }]);
+    }
+    const { value } = JSON.parse(request.body);
+    sent.push(value);
+    return Response.json({ confirmed: true, device: { ...lamp, light: { ...lamp.light, brightness: value } } });
+  });
+
+  render(createElement(SmartHomePage));
+  const controls = await screen.findByRole("button", { name: "Lampa · Sterowanie" });
+  const panel = document.getElementById(controls.getAttribute("aria-controls"));
+  assert.equal(controls.getAttribute("aria-expanded"), "false");
+  assert.ok(panel.classList.contains("hidden"));
+  assert.ok(panel.classList.contains("lg:block"));
+  fireEvent.click(controls);
+  assert.equal(controls.getAttribute("aria-expanded"), "true");
+  assert.equal(panel.classList.contains("hidden"), false);
+  fireEvent.click(screen.getByRole("button", { name: "Druga · Sterowanie" }));
+  assert.equal(controls.getAttribute("aria-expanded"), "false");
+  fireEvent.click(controls);
+
+  const slider = within(panel).getByRole("slider", { name: "Lampa · Jasność" });
+  t.mock.method(slider, "getBoundingClientRect", () => ({ left: 0, width: 220 }));
+  function touch(type, x, y) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+    Object.defineProperties(event, {
+      pointerId: { value: 1 }, pointerType: { value: "touch" }, isPrimary: { value: true },
+    });
+    fireEvent(slider, event);
+    return event;
+  }
+
+  assert.equal(touch("pointerdown", 50, 20).defaultPrevented, true);
+  touch("pointerup", 50, 20);
+  touch("pointerdown", 50, 20);
+  touch("pointermove", 53, 38);
+  touch("pointermove", 125, 68);
+  touch("pointercancel", 125, 68);
+  assert.equal(slider.value, "255");
+  assert.deepEqual(sent, []);
+
+  touch("pointerdown", 50, 20);
+  touch("pointermove", 110, 22);
+  touch("pointerup", 110, 22);
+  assert.equal(slider.value, "128");
+  await waitFor(() => assert.deepEqual(sent, [128]));
+});
+
+
 test("puts the outlet switch and available vacuum actions next to device names", async (t) => {
   t.after(cleanup);
   let plug = { entity_id: "switch.outlet", name: "Gniazdko", power_control: true, state: "off" };

@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, CheckCircle2, Fan, Lightbulb, Plug, RefreshCw, Tv, WifiOff } from "lucide-react";
+import { Camera, CheckCircle2, ChevronDown, Fan, Lightbulb, Plug, RefreshCw, Tv, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -22,7 +22,7 @@ const tabs = ["devices", "history", "scenes"] as const;
 
 const messages = {
   pl: {
-    refresh: "Odśwież", loading: "Sprawdzam połączenie z Home Assistantem…",
+    controls: "Sterowanie", refresh: "Odśwież", loading: "Sprawdzam połączenie z Home Assistantem…",
     pending: "Oczekiwanie na potwierdzenie zmiany stanu.",
     accepted: "Home Assistant przyjął polecenie.",
     online: "Home Assistant · online",
@@ -40,7 +40,7 @@ const messages = {
       returning: "Wraca do bazy", error: "Błąd" },
   },
   en: {
-    refresh: "Refresh", loading: "Checking the connection to Home Assistant…",
+    controls: "Controls", refresh: "Refresh", loading: "Checking the connection to Home Assistant…",
     pending: "Waiting for state confirmation.",
     accepted: "Home Assistant accepted the command.",
     online: "Home Assistant · online",
@@ -58,7 +58,7 @@ const messages = {
       returning: "Returning to base", error: "Error" },
   },
   de: {
-    refresh: "Aktualisieren", loading: "Verbindung zu Home Assistant wird geprüft…",
+    controls: "Steuerung", refresh: "Aktualisieren", loading: "Verbindung zu Home Assistant wird geprüft…",
     pending: "Warte auf Bestätigung des Gerätestatus.",
     accepted: "Home Assistant hat den Befehl angenommen.",
     online: "Home Assistant · online",
@@ -83,6 +83,7 @@ export default function SmartHomePage() {
   const details = detailsCopy[language as keyof typeof detailsCopy] ?? detailsCopy.en;
   const [tab, setTab] = useState<(typeof tabs)[number]>("devices");
   const [historyDevice, setHistoryDevice] = useState("");
+  const [expandedDevice, setExpandedDevice] = useState<string>();
   const [period, setPeriod] = useState<Period>("24h");
   const [historyRevision, setHistoryRevision] = useState(0);
   const tabsRef = useRef<Array<HTMLButtonElement | null>>([]);
@@ -231,16 +232,16 @@ export default function SmartHomePage() {
   }
 
   return (
-    <main className="space-y-6 p-4 sm:p-8">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-3xl font-semibold text-theme-primary">Smart Home</h1>
-        <Button type="button" variant="outline" onClick={() => {
+    <section aria-labelledby="smart-home-heading" className="space-y-3 sm:space-y-6 sm:p-8">
+      <header className="flex items-center justify-between gap-2 sm:gap-4">
+        <h1 id="smart-home-heading" className="text-2xl font-semibold text-theme-primary sm:text-3xl">Smart Home</h1>
+        <Button type="button" variant="outline" aria-label={copy.refresh} className="h-11" onClick={() => {
           if (tab === "history") setHistoryRevision(revision => revision + 1);
           void refresh(true);
         }}
           disabled={refreshing || Boolean(pending)}>
           <RefreshCw className={refreshing ? "size-4 animate-spin" : "size-4"} aria-hidden />
-          {copy.refresh}
+          <span className="hidden lg:block">{copy.refresh}</span>
         </Button>
       </header>
       <div role="status" className="space-y-2 text-sm text-theme-secondary">
@@ -280,7 +281,7 @@ export default function SmartHomePage() {
       </section>
       <section role="tabpanel" id="smart-home-panel-devices" aria-labelledby="smart-home-tab-devices"
         hidden={tab !== "devices"}>
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-2 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
         {devices?.map((device) => {
           const camera = device.device_type === "camera" || device.entity_id.startsWith("camera.");
           const Icon = device.television ? Tv : camera ? Camera : device.entity_id.startsWith("light.") ? Lightbulb :
@@ -288,10 +289,16 @@ export default function SmartHomePage() {
           const state = copy.states[device.state as keyof typeof copy.states] ?? device.state;
           const powerAvailable = device.state === "on" || device.state === "off";
           const controlDisabled = Boolean(issue || pending);
+          const hasExtraControls = Boolean(
+            (device.light && device.power_control) || device.television || device.vacuum_mode || device.purifier ||
+            device.device_type === "camera"
+          );
+          const expanded = expandedDevice === device.entity_id;
+          const controlsId = "smart-home-controls-" + device.entity_id;
           return (
             <article key={device.entity_id}
-              className="glass-panel flex min-h-36 items-start gap-4 rounded-2xl p-5">
-              <div className="min-w-0 flex-1 space-y-3">
+              className="glass-panel flex items-start rounded-2xl p-3 sm:min-h-36 sm:p-5">
+              <div className="min-w-0 flex-1 space-y-2 sm:space-y-3">
                 <header className="space-y-1">
                   <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                     <DeviceInfo device={device} devices={devices} copy={details} language={language} states={copy.states}
@@ -301,14 +308,24 @@ export default function SmartHomePage() {
                         setTab("history");
                         window.setTimeout(() => tabsRef.current[1]?.focus(), 0);
                       }} />
-                    {device.power_control && (
-                      <Switch checked={!issue && device.state === "on"} aria-label={device.name + " · " + (camera ? details.cameraStatus : details.power)}
-                        disabled={controlDisabled || !powerAvailable}
-                        style={!issue && powerAvailable ? { opacity: 1 } : undefined}
-                        onCheckedChange={on => void submit(device, { endpoint: "power", data: { state: on ? "on" : "off" } })} />
-                    )}
-                    <VacuumActions device={device} disabled={controlDisabled} copy={details}
-                      submit={command => submit(device, command)} />
+                    <div className="flex items-center gap-2">
+                      {device.power_control && (
+                        <Switch checked={!issue && device.state === "on"} aria-label={device.name + " · " + (camera ? details.cameraStatus : details.power)}
+                          disabled={controlDisabled || !powerAvailable}
+                          style={!issue && powerAvailable ? { opacity: 1 } : undefined}
+                          onCheckedChange={on => void submit(device, { endpoint: "power", data: { state: on ? "on" : "off" } })} />
+                      )}
+                      <VacuumActions device={device} disabled={controlDisabled} copy={details}
+                        submit={command => submit(device, command)} />
+                      {hasExtraControls && (
+                        <Button type="button" variant="ghost" icon className="h-11 w-11 px-2 lg:hidden"
+                          aria-label={device.name + " · " + copy.controls} aria-expanded={expanded}
+                          aria-controls={controlsId}
+                          onClick={() => setExpandedDevice(expanded ? undefined : device.entity_id)}>
+                          <ChevronDown className={expanded ? "size-4 rotate-180" : "size-4"} aria-hidden />
+                        </Button>
+                      )}
+                    </div>
                   </div>
                   {(!device.power_control || !powerAvailable) && (
                     <p className="text-sm text-theme-secondary">
@@ -316,31 +333,35 @@ export default function SmartHomePage() {
                     </p>
                   )}
                 </header>
-                {camera && device.device_type === "camera" && (
-                  <p className="rounded-lg border border-theme bg-theme-overlay p-3 text-sm text-theme-muted">
-                    {details.cameraUnavailable}
-                  </p>
-                )}
-                {device.light && device.power_control && (
-                  <LightDetails key={issue ?? device.state} light={device.light} name={device.name} devices={devices} copy={details}
-                    disabled={Boolean(issue) || device.state !== "on"} busy={Boolean(pending)}
-                    submit={command => submit(device, command)} />
-                )}
-                {device.television && (
-                  <TelevisionDetails television={device.television} disabled={controlDisabled} copy={details.television}
-                    submit={command => submit(device, command)} />
-                )}
-                {device.television?.remote != null && (
-                  <TelevisionRemote copy={details.remote} offline={Boolean(issue) || !device.television.remote}
-                    busy={Boolean(pending)}
-                    submit={command => submit(device, command)} />
-                )}
-                {device.vacuum_mode && <VacuumMode device={device} disabled={controlDisabled} copy={details}
-                  submit={command => submit(device, command)} />}
-                {device.purifier && (
-                  <PurifierDetails purifier={device.purifier} copy={details} reachable={!issue}
-                    disabled={controlDisabled || device.state !== "on"}
-                    submit={command => submit(device, command)} />
+                {hasExtraControls && (
+                  <div id={controlsId} className={expanded ? "space-y-3" : "hidden space-y-3 lg:block"}>
+                    {camera && device.device_type === "camera" && (
+                      <p className="rounded-lg border border-theme bg-theme-overlay p-3 text-sm text-theme-muted">
+                        {details.cameraUnavailable}
+                      </p>
+                    )}
+                    {device.light && device.power_control && (
+                      <LightDetails key={issue ?? device.state} light={device.light} name={device.name} devices={devices} copy={details}
+                        disabled={Boolean(issue) || device.state !== "on"} busy={Boolean(pending)}
+                        submit={command => submit(device, command)} />
+                    )}
+                    {device.television && (
+                      <TelevisionDetails television={device.television} disabled={controlDisabled} copy={details.television}
+                        submit={command => submit(device, command)} />
+                    )}
+                    {device.television?.remote != null && (
+                      <TelevisionRemote copy={details.remote} offline={Boolean(issue) || !device.television.remote}
+                        busy={Boolean(pending)}
+                        submit={command => submit(device, command)} />
+                    )}
+                    {device.vacuum_mode && <VacuumMode device={device} disabled={controlDisabled} copy={details}
+                      submit={command => submit(device, command)} />}
+                    {device.purifier && (
+                      <PurifierDetails purifier={device.purifier} copy={details} reachable={!issue}
+                        disabled={controlDisabled || device.state !== "on"}
+                        submit={command => submit(device, command)} />
+                    )}
+                  </div>
                 )}
               </div>
             </article>
@@ -348,6 +369,6 @@ export default function SmartHomePage() {
         })}
       </div>
       </section>
-    </main>
+    </section>
   );
 }

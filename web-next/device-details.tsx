@@ -1,7 +1,7 @@
 "use client";
 
 import { House, Pause, Pipette, Play, Square, Sun, Thermometer } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { SelectMenu } from "@/components/ui/select-menu";
 
@@ -11,14 +11,46 @@ type Submit = (command: DeviceCommand) => Promise<boolean | undefined>;
 type LightDraft = { setting: LightSetting; sendAfter: number };
 const colorPresets = ["#ffffff", "#ffae6c", "#ef4444", "#22c55e", "#3b82f6", "#a855f7"];
 
+type TouchGesture = { id: number; x: number; y: number; axis?: "x" | "y" };
+const gestureThreshold = 8;
+const thumbRadius = 10;
+
 function RangeField({ icon, label, name, value, display, min, max, gradient, onChange }: {
   icon: ReactNode; label: string; name: string; value: number; display: string;
   min: number; max: number; gradient?: boolean; onChange: (value: number) => void;
 }) {
   const fill = max > min ? (value - min) / (max - min) * 100 : 0;
+  const touch = useRef<TouchGesture | null>(null);
+
+  function startTouch(event: PointerEvent<HTMLInputElement>) {
+    if (event.pointerType !== "touch" || !event.isPrimary) return;
+    event.preventDefault();
+    touch.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  }
+
+  function moveTouch(event: PointerEvent<HTMLInputElement>) {
+    const gesture = touch.current;
+    if (gesture?.id !== event.pointerId) return;
+    if (!gesture.axis) {
+      const dx = Math.abs(event.clientX - gesture.x);
+      const dy = Math.abs(event.clientY - gesture.y);
+      if (Math.max(dx, dy) < gestureThreshold) return;
+      gesture.axis = dx > dy ? "x" : "y";
+    }
+    if (gesture.axis !== "x") return;
+
+    const { left, width } = event.currentTarget.getBoundingClientRect();
+    const relative = (event.clientX - left - thumbRadius) / Math.max(1, width - 2 * thumbRadius);
+    const level = Math.round(min + Math.min(Math.max(relative, 0), 1) * (max - min));
+    if (level !== value) onChange(level);
+  }
+
+  function endTouch(event: PointerEvent<HTMLInputElement>) {
+    if (touch.current?.id === event.pointerId) touch.current = null;
+  }
 
   return (
-    <label className="block">
+    <div className="block">
       <span className="flex items-center justify-between gap-2 text-sm text-theme-secondary">
         <span className="flex items-center gap-2">{icon}{label}</span>
         <span className="whitespace-nowrap font-medium tabular-nums text-theme-primary">{display}</span>
@@ -30,13 +62,17 @@ function RangeField({ icon, label, name, value, display, min, max, gradient, onC
         </span>
         <input type="range" min={min} max={max} value={value}
           aria-label={name + " · " + label} aria-valuetext={display}
-          style={{ height: 40, background: "transparent", border: 0, padding: 0 }}
+          style={{ height: 40, background: "transparent", border: 0, padding: 0, touchAction: "pan-y pinch-zoom" }}
           className="relative w-full cursor-pointer appearance-none rounded-md bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-400 disabled:cursor-not-allowed
             [&::-webkit-slider-thumb]:h-5 [&::-webkit-slider-thumb]:w-5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow
             [&::-moz-range-thumb]:h-5 [&::-moz-range-thumb]:w-5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-white"
-          onChange={event => onChange(event.currentTarget.valueAsNumber)} />
+          onPointerDown={startTouch} onPointerMove={moveTouch}
+          onPointerUp={endTouch} onPointerCancel={endTouch} onLostPointerCapture={endTouch}
+          onChange={event => {
+            if (!touch.current) onChange(event.currentTarget.valueAsNumber);
+          }} />
       </span>
-    </label>
+    </div>
   );
 }
 
