@@ -195,7 +195,7 @@ export default function SmartHomePage() {
     const reportInCard = command.endpoint === "television"
       && (command.data.action === "app" || command.data.action === "youtube_link");
     setPending(device.entity_id);
-    if (!reportInCard) setFeedback(undefined);
+    setFeedback(undefined);
     try {
       const result = await fetch(`${api}/devices/${encodeURIComponent(device.entity_id)}/${command.endpoint}`, {
         method: "POST",

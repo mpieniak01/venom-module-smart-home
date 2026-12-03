@@ -402,3 +402,34 @@ test("one-off YouTube links use a separate action and leave the music shortcut i
     { action: "youtube_link", url }, { action: "music" },
   ]));
 });
+
+
+test("a new TV app launch clears old feedback and locks the remote until the launch returns", async (t) => {
+  t.after(cleanup);
+  const television = { volume_step: false, muted: null, apps: ["Netflix", "YouTube"], music: false, remote: true };
+  const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
+  const appLaunch = Promise.withResolvers();
+  const commands = [];
+  t.mock.method(globalThis, "fetch", async (path, request) => {
+    if (path.endsWith("/devices")) return Response.json([tv]);
+    const command = JSON.parse(request.body);
+    commands.push(command);
+    if (command.action === "remote") return Response.json({ detail: "television_action_unsupported" }, { status: 422 });
+    await appLaunch.promise;
+    return Response.json({ device: tv, accepted: true, confirmed: false });
+  });
+
+  render(createElement(SmartHomePage));
+  const ok = await screen.findByRole("button", { name: "OK" });
+  fireEvent.click(ok);
+  await screen.findByText("Nie udało się potwierdzić polecenia. Odśwież stan urządzenia.");
+  fireEvent.click(screen.getByRole("button", { name: "Netflix" }));
+  await screen.findByText("Uruchamiam aplikację…");
+  assert.equal(ok.disabled, true);
+  assert.equal(screen.queryByText("Nie udało się potwierdzić polecenia. Odśwież stan urządzenia."), null);
+  fireEvent.click(ok);
+  assert.deepEqual(commands, [{ action: "remote", key: "ok" }, { action: "app", option: "Netflix" }]);
+  appLaunch.resolve();
+  await screen.findByText("Home Assistant przyjął polecenie.");
+  assert.equal(ok.disabled, false);
+});

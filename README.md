@@ -91,36 +91,75 @@ Zakładka **Sceny** korzysta z jawnych wpisów w `scenes`. Każdy wpis ma nazwę
 
 ### Sterowanie telewizorem
 
-Dodaj kartę telewizora przez encję `media_player` z jawnym obiektem `television`.
-`apps` wskazuje selektor aplikacji w Home Assistant, a `music_script` skrypt Home Assistant
-odtwarzający zapisany link. `youtube_player` wskazuje encję odtwarzacza YouTube on TV.
-Udostępnia osobną opcję jednorazowego odtwarzania wklejonego linku do filmu lub
-transmisji. Link do całej playlisty nie jest obsługiwany. Pole `remote` wskazuje encję pilota udostępnioną przez Home Assistant.
-Pola są opcjonalne. `app_allowlist` ogranicza udostępniane aplikacje do podanych nazw
-w ustalonej kolejności. Jedna lub dwie dostępne pozycje mają osobne przyciski.
-Pilot udostępnia strzałki, OK, Wstecz i Home. Gdy
-fokus jest na pilocie, można używać strzałek, Enter i Esc. Głośność i wyciszenie są widoczne,
-gdy telewizor zgłasza ich obsługę. Lista aplikacji pochodzi z bieżących opcji selektora.
-Panel potwierdza przyjęcie polecenia przez Home Assistant. Dla głośności krokowej i
-uruchamiania aplikacji sama odpowiedź nie określa stanu widocznego na telewizorze.
+Otwórz **Smart Home → Philips TV** na komputerze lub telefonie w zaufanej sieci Wi-Fi.
+Wybierz ikonę **Netflix** albo **YouTube**, a potem nawiguj po ekranie telewizora
+strzałkami i środkowym **OK**. Dostępne są też **Wstecz** i **Home**. Gdy fokus jest na
+krzyżaku pilota, działa klawiatura. **Enter** odpowiada **OK**, a **Esc** odpowiada **Wstecz**.
+
+- **Włącz muzykę z YouTube** odtwarza materiał ustawiony w skrypcie Home Assistant.
+  Po starcie można zmienić materiał w samej aplikacji YouTube.
+- **Odtwórz link YouTube** rozwija pole na jednorazowy link do filmu lub transmisji.
+  Wklej link i wybierz **Odtwórz**. Skrót muzyki zachowuje swój zapisany materiał.
+  Link do całej playlisty nie jest obsługiwany. Link zawierający identyfikator filmu
+  otwiera wskazany film.
+- **Philips TV – Ambilight** jest osobną kartą światła. Pokazuje jasność, kolor i efekty
+  udostępniane przez Home Assistant. Głośność krokowa i wyciszenie są na karcie TV,
+  gdy telewizor zgłasza ich obsługę.
+
+W instalacji z Philipsem 55PML9019/12 uruchamianie Netflixa i YouTube potwierdzono przez
+DIAL. Pozostałe aplikacje można otworzyć na ekranie telewizora za pomocą pilota Venoma.
+Wake-on-LAN nie wybudził tego egzemplarza podczas próby. Panel potwierdza przyjęcie
+polecenia przez Home Assistant. Bezpośrednie potwierdzenie stanu pokazuje tam, gdzie
+Home Assistant udostępnia odpowiedni odczyt.
+
+#### Konfiguracja telewizora
+
+Sparuj urządzenie w Home Assistant przy użyciu [Philips Titan OS TV](https://github.com/ksooo/ha-philips-titanos#setup)
+i dodaj odtwarzacz [YouTube on TV](https://github.com/jorgediez/ha-youtube-on-tv#setup).
+Parowanie, skrypt muzyki i selektor aplikacji działają w Home Assistant. Konfiguracja
+Venoma wskazuje ich encje. Selektor aplikacji jest opcjonalny. W bieżącej instalacji
+udostępnia go lokalny komponent Titan OS, który dla Netflixa i YouTube używa DIAL.
+
+Dodaj poniższe obiekty do tablicy `devices` w pliku `smart-home.json`. Dopasuj nazwy
+encji do własnego rejestru Home Assistant. `app_allowlist` ogranicza wystawione aplikacje
+do podanych nazw i kolejności. Jedna lub dwie dostępne aplikacje pojawiają się jako kafelki.
 
 ```json
-{
-  "entity_id": "media_player.55pml9019_12",
-  "name": "Philips TV",
-  "television": {
-    "remote": "remote.55pml9019_12",
-    "apps": "select.philips_titan_os_aplikacje_aplikacja",
-    "app_allowlist": ["Netflix", "YouTube"],
-    "music_script": "script.philips_titan_youtube_music",
-    "youtube_player": "media_player.youtube_on_55pml9019_12"
+[
+  {
+    "entity_id": "media_player.55pml9019_12",
+    "name": "Philips TV",
+    "television": {
+      "remote": "remote.55pml9019_12",
+      "apps": "select.philips_titan_os_aplikacje_aplikacja",
+      "app_allowlist": ["Netflix", "YouTube"],
+      "music_script": "script.philips_titan_youtube_music",
+      "youtube_player": "media_player.youtube_on_55pml9019_12"
+    }
+  },
+  {
+    "entity_id": "light.55pml9019_12_ambilight",
+    "name": "Philips TV – Ambilight",
+    "power_control": true
   }
-}
+]
 ```
 
-Ambilight dodaj jako istniejącą encję światła, np. `light.55pml9019_12_ambilight` z
-`power_control: true`. Parowanie telewizora, katalog aplikacji i zapisany link pozostają
-w Home Assistant.
+Dla skrótu muzyki dodaj w Home Assistant skrypt, który wywołuje `media_player.play_media`.
+Podstaw własną encję YouTube i wybrany publiczny lub prywatny materiał dostępny dla TV.
+
+```yaml
+philips_titan_youtube_music:
+  alias: Philips TV – muzyka z YouTube
+  mode: single
+  sequence:
+    - action: media_player.play_media
+      target:
+        entity_id: media_player.youtube_on_55pml9019_12
+      data:
+        media_content_type: video
+        media_content_id: "WKLEJ_LINK_DO_FILMU_LUB_TRANSMISJI"
+```
 
 API Venoma używa prefiksu `/api/v1/smart-home`. Smart Home działa z komputera w profilu `secure` oraz dla operatorów na skonfigurowanym wejściu `trusted_lan`. Na telefonie podłączonym do tej samej zaufanej sieci Wi-Fi otwórz adres LAN panelu z końcówką `/smart-home`. Token Home Assistanta pozostaje w backendzie, a polecenia z LAN muszą pochodzić z tego samego originu, z którego otwarto panel.
 

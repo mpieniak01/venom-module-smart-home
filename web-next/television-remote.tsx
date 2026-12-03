@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CornerUpLeft, House } from "lucide-react";
-import { useEffect, useId, useRef, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 
@@ -31,6 +31,8 @@ export function TelevisionRemote({ copy, offline, busy, submit }: {
   submit: (command: DeviceCommand) => Promise<boolean | undefined>;
 }) {
   const hint = useId();
+  const [remoteBusy, setRemoteBusy] = useState(false);
+  const locked = offline || (busy && !remoteBusy);
   const running = useRef(false);
   const queued = useRef<RemoteKey[]>([]);
   useEffect(() => () => { queued.current.length = 0; }, []);
@@ -43,6 +45,7 @@ export function TelevisionRemote({ copy, offline, busy, submit }: {
       return;
     }
     running.current = true;
+    setRemoteBusy(true);
     try {
       let next: RemoteKey | undefined = key;
       while (next !== undefined) {
@@ -52,12 +55,13 @@ export function TelevisionRemote({ copy, offline, busy, submit }: {
       }
     } finally {
       running.current = false;
+      setRemoteBusy(false);
       queued.current.length = 0;
     }
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (locked || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const key = keyboardKeys[event.key];
     if (!key) return;
     event.preventDefault();
@@ -69,10 +73,10 @@ export function TelevisionRemote({ copy, offline, busy, submit }: {
     <section className="space-y-2 rounded-xl border border-theme bg-theme-surface p-3" aria-label={copy.title}>
       <div className="text-sm font-semibold text-theme-primary">{copy.title}</div>
       <div className="mx-auto grid w-fit grid-cols-3 gap-1.5 rounded-xl p-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-400"
-        role="group" aria-label={copy.title} aria-describedby={hint} tabIndex={offline ? -1 : 0}
+        role="group" aria-label={copy.title} aria-describedby={hint} tabIndex={locked ? -1 : 0}
         onKeyDown={onKeyDown}>
         {navigation.map(({ key, icon: Icon, column, row }) => (
-          <Button key={key} type="button" aria-label={copy.key[key]} disabled={offline}
+          <Button key={key} type="button" aria-label={copy.key[key]} disabled={locked}
             icon variant={key === "ok" ? "primary" : "outline"} className="rounded-xl px-0"
             style={{ gridColumn: column, gridRow: row, width: "3.5rem", height: "3.5rem" }}
             onClick={() => void press(key)}>
@@ -81,11 +85,11 @@ export function TelevisionRemote({ copy, offline, busy, submit }: {
         ))}
       </div>
       <div className="flex flex-wrap justify-center gap-2">
-        <Button type="button" variant="outline" className="min-h-11" disabled={offline}
+        <Button type="button" variant="outline" className="min-h-11" disabled={locked}
           onClick={() => void press("back")}>
           <CornerUpLeft aria-hidden />{copy.key.back}
         </Button>
-        <Button type="button" variant="outline" className="min-h-11" disabled={offline}
+        <Button type="button" variant="outline" className="min-h-11" disabled={locked}
           onClick={() => void press("home")}>
           <House aria-hidden />{copy.key.home}
         </Button>
