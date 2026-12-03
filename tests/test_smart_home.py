@@ -53,6 +53,15 @@ def smart_home_client(tmp_path, monkeypatch):
                     home["outlet_state"] = request.url.path.split("_")[-1]
                 elif data.get("entity_id") == "select.vacuum":
                     home["detail_states"]["select.vacuum"]["state"] = data["option"]
+                elif request.url.path.endswith("/media_player/volume_mute"):
+                    home["detail_states"][data["entity_id"]]["attributes"]["is_volume_muted"] = (
+                        data["is_volume_muted"]
+                    )
+                elif any(
+                    f"/services/{domain}/" in request.url.path
+                    for domain in ("media_player", "script")
+                ):
+                    pass
                 elif request.url.path.endswith("select_option"):
                     home["mode"] = data["option"]
                 else:
@@ -519,3 +528,61 @@ def test_trusted_lan_access_requires_verified_proxy_and_same_origin(smart_home_c
     assert client.get(ROOT, headers=headers).status_code == 403
     assert client.get(ROOT, headers={"Host": "outside.test"}).status_code == 403
     assert client.get(ROOT).status_code == 200
+
+
+def test_television_controls_only_configured_entities(smart_home_client):
+    client, home = smart_home_client
+    tv = "media_player.tv"
+    apps = "select.tv_apps"
+    config_path = smart_home.CONFIG_DIR / "smart-home.json"
+    config = json.loads(config_path.read_text())
+    config["devices"].append({
+        "entity_id": tv, "name": "Philips",
+        "television": {"apps": apps, "music_script": "script.tv_music"},
+    })
+    config_path.write_text(json.dumps(config))
+    home["detail_states"] = {
+        tv: {"state": "on", "attributes": {"supported_features": 1032, "is_volume_muted": False}},
+        apps: {"state": "unknown", "attributes": {"options": ["Netflix", "YouTube", None]}},
+    }
+    observed = client.get(ROOT).json()[-1]["television"]
+    assert observed == {
+        "volume_step": True, "muted": False, "apps": ["Netflix", "YouTube"], "music": True,
+    }
+
+    url = f"{ROOT}/{tv}/television"
+    assert client.post(url, json={"action": "music"}).status_code == 403
+    assert client.post(
+        f"{ROOT}/{LIGHT}/television", json={"action": "volume_up"}, headers=ORIGIN,
+    ).status_code == 403
+    assert client.post(
+        url, json={"action": "app", "option": "Other"}, headers=ORIGIN).status_code == 422
+    assert client.post(
+        url, json={"action": "music", "entity_id": "script.other"}, headers=ORIGIN,
+    ).status_code == 422
+    for payload in (
+        {"action": "volume_down"},
+        {"action": "app", "option": "Netflix"},
+        {"action": "music"},
+    ):
+        result = client.post(url, json=payload, headers=ORIGIN)
+        assert result.status_code == 200 and result.json()["accepted"]
+        assert not result.json()["confirmed"]
+
+    mute = client.post(url, json={"action": "mute", "muted": True}, headers=ORIGIN).json()
+    assert mute["confirmed"] and mute["device"]["television"]["muted"]
+    assert home["commands"] == [
+        ("/api/services/media_player/volume_down", {"entity_id": tv}),
+        ("/api/services/select/select_option", {"entity_id": apps, "option": "Netflix"}),
+        ("/api/services/script/tv_music", {}),
+        ("/api/services/media_player/volume_mute", {"entity_id": tv, "is_volume_muted": True}),
+    ]
+
+    home["detail_states"][tv]["state"] = "off"
+    home["detail_states"][apps]["state"] = "unavailable"
+    assert client.get(ROOT).json()[-1]["television"] == {
+        "volume_step": False, "muted": None, "apps": [], "music": True,
+    }
+    assert client.post(
+        url, json={"action": "volume_up"}, headers=ORIGIN,
+    ).status_code == 422

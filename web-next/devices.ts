@@ -24,23 +24,34 @@ export type Device = {
   vacuum_mode?: { mode: string | null; options: string[] } | null;
   energy_history?: boolean;
   light?: Light | null;
+  television?: {
+    volume_step: boolean;
+    muted: boolean | null;
+    apps: string[];
+    music: boolean;
+  } | null;
   purifier?: {
     mode: string | null;
     options: string[];
     measurements: Partial<Record<Metric, { state: string; unit: string | null }>>;
   } | null;
 };
-export type PowerResult = { device: Device; confirmed: boolean };
+export type PowerResult = { device: Device; confirmed: boolean; accepted?: boolean };
 export type LightSetting =
   | { kind: "brightness_raw"; value: number }
   | { kind: "temperature"; value: number }
   | { kind: "effect"; value: string }
   | { kind: "rgb"; value: [number, number, number] };
+type TelevisionCommand =
+  | { action: "volume_up" | "volume_down" | "music" }
+  | { action: "mute"; muted: boolean }
+  | { action: "app"; option: string };
 export type DeviceCommand =
   | { endpoint: "power"; data: { state: "on" | "off" } }
   | { endpoint: "light"; data: LightSetting }
   | { endpoint: "purifier-mode" | "vacuum-mode"; data: { mode: string } }
-  | { endpoint: "vacuum"; data: { action: VacuumAction } };
+  | { endpoint: "vacuum"; data: { action: VacuumAction } }
+  | { endpoint: "television"; data: TelevisionCommand };
 
 export const api = "/api/v1/smart-home";
 
@@ -55,6 +66,8 @@ export const detailsCopy = {
       lastChanged: "Ostatnia zmiana stanu", lastUpdated: "Ostatnia aktualizacja", colorMode: "Tryb koloru",
       effect: "Efekt światła", temperatureRange: "Zakres temperatury",
       values: { Charging: "Ładuje się", Vacuuming: "Odkurzanie", "No Faults": "Brak błędów", Color: "Kolor" } },
+    television: { up: "Głośniej", down: "Ciszej", mute: "Wycisz", unmute: "Wyłącz wyciszenie",
+      apps: "Aplikacja TV", choose: "Uruchom aplikację", music: "Włącz muzykę z YouTube" },
     power: "Zasilanie", resume: "Wznów sprzątanie",
     vacuum: { start: "Rozpocznij sprzątanie", pause: "Wstrzymaj", stop: "Zatrzymaj", return_to_base: "Wróć do bazy" },
     devices: "Urządzenia", history: "Historia", device: "Urządzenie", range: "Zakres",
@@ -79,6 +92,8 @@ export const detailsCopy = {
       lastChanged: "Last state change", lastUpdated: "Last updated", colorMode: "Color mode",
       effect: "Light effect", temperatureRange: "Temperature range",
       values: { Charging: "Charging", Vacuuming: "Vacuuming", "No Faults": "No faults", Color: "Color" } },
+    television: { up: "Volume up", down: "Volume down", mute: "Mute", unmute: "Unmute",
+      apps: "TV app", choose: "Open an app", music: "Play music from YouTube" },
     power: "Power", resume: "Resume cleaning",
     vacuum: { start: "Start cleaning", pause: "Pause", stop: "Stop", return_to_base: "Return to dock" },
     devices: "Devices", history: "History", device: "Device", range: "Range",
@@ -101,6 +116,8 @@ export const detailsCopy = {
       lastChanged: "Letzte Zustandsänderung", lastUpdated: "Letzte Aktualisierung", colorMode: "Farbmodus",
       effect: "Lichteffekt", temperatureRange: "Temperaturbereich",
       values: { Charging: "Wird geladen", Vacuuming: "Saugen", "No Faults": "Keine Fehler", Color: "Farbe" } },
+    television: { up: "Lauter", down: "Leiser", mute: "Stummschalten", unmute: "Ton einschalten",
+      apps: "TV-App", choose: "App öffnen", music: "Musik von YouTube abspielen" },
     power: "Strom", resume: "Reinigung fortsetzen",
     vacuum: { start: "Reinigung starten", pause: "Pausieren", stop: "Anhalten", return_to_base: "Zur Ladestation" },
     devices: "Geräte", history: "Verlauf", device: "Gerät", range: "Zeitraum",

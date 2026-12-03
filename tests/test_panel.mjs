@@ -282,3 +282,35 @@ test("renders camera detections and does not print encoded event states as senso
   assert.ok(screen.getByText("Wykryto"));
   assert.equal(screen.queryByText("detected"), null);
 });
+
+
+test("TV sends only its supported controls and shows Home Assistant acceptance", async (t) => {
+  t.after(cleanup);
+  const television = { volume_step: true, muted: false, apps: ["Netflix", "YouTube"], music: true };
+  const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
+  const commands = [];
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    if (path.endsWith("/devices")) return Response.json([tv]);
+    assert.match(path, /media_player\.philips\/television$/);
+    const command = JSON.parse(options.body);
+    commands.push(command);
+    if (command.action === "mute") {
+      return Response.json({ device: { ...tv, television: { ...television, muted: true } }, confirmed: true });
+    }
+    return Response.json({ device: tv, accepted: true, confirmed: false });
+  });
+
+  render(createElement(SmartHomePage));
+  fireEvent.click(await screen.findByRole("button", { name: "Głośniej" }));
+  await screen.findByText("Home Assistant przyjął polecenie.");
+  fireEvent.change(screen.getByRole("combobox", { name: "Aplikacja TV" }), { target: { value: "Netflix" } });
+  await waitFor(() => assert.deepEqual(commands.at(-1), { action: "app", option: "Netflix" }));
+  await waitFor(() => assert.equal(screen.getByRole("button", { name: "Wycisz" }).disabled, false));
+  fireEvent.click(screen.getByRole("button", { name: "Wycisz" }));
+  await screen.findByRole("button", { name: "Wyłącz wyciszenie" });
+  fireEvent.click(screen.getByRole("button", { name: "Włącz muzykę z YouTube" }));
+  await waitFor(() => assert.deepEqual(commands, [
+    { action: "volume_up" }, { action: "app", option: "Netflix" },
+    { action: "mute", muted: true }, { action: "music" },
+  ]));
+});

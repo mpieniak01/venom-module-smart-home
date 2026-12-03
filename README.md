@@ -89,6 +89,30 @@ Zakładka **Sceny** korzysta z jawnych wpisów w `scenes`. Każdy wpis ma nazwę
 }
 ```
 
+### Sterowanie telewizorem
+
+Dodaj kartę telewizora przez encję `media_player` z jawnym obiektem `television`.
+`apps` wskazuje selektor aplikacji w Home Assistant, a `music_script` skrypt Home Assistant
+odtwarzający zapisany link. Oba pola są opcjonalne. Głośność i wyciszenie są widoczne,
+gdy telewizor zgłasza ich obsługę. Lista aplikacji pochodzi z bieżących opcji selektora.
+Panel potwierdza przyjęcie polecenia przez Home Assistant. Dla głośności krokowej i
+uruchamiania aplikacji sama odpowiedź nie określa stanu widocznego na telewizorze.
+
+```json
+{
+  "entity_id": "media_player.55pml9019_12",
+  "name": "Philips TV",
+  "television": {
+    "apps": "select.philips_titan_os_aplikacje_aplikacja",
+    "music_script": "script.philips_titan_youtube_music"
+  }
+}
+```
+
+Ambilight dodaj jako istniejącą encję światła, np. `light.55pml9019_12_ambilight` z
+`power_control: true`. Parowanie telewizora, katalog aplikacji i zapisany link pozostają
+w Home Assistant.
+
 API Venoma używa prefiksu `/api/v1/smart-home`. Smart Home działa z komputera w profilu `secure` oraz dla operatorów na skonfigurowanym wejściu `trusted_lan`. Na telefonie podłączonym do tej samej zaufanej sieci Wi-Fi otwórz adres LAN panelu z końcówką `/smart-home`. Token Home Assistanta pozostaje w backendzie, a polecenia z LAN muszą pochodzić z tego samego originu, z którego otwarto panel.
 
 Instrukcję konfiguracji portu, dozwolonych adresów i zapory znajdziesz w [przewodniku LAN Venoma](https://github.com/mpieniak01/Venom/blob/main/docs/PL/HTTP_LAN_ACCESS.md).
