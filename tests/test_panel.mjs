@@ -314,3 +314,36 @@ test("TV sends only its supported controls and shows Home Assistant acceptance",
     { action: "mute", muted: true }, { action: "music" },
   ]));
 });
+
+
+test("TV remote keeps direction keys ordered and handles Enter only within the pad", async (t) => {
+  t.after(cleanup);
+  const television = { volume_step: false, muted: null, apps: ["Netflix"], music: false, remote: true };
+  const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
+  const requests = [];
+  const first = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    if (path.endsWith("/devices")) return Response.json([tv]);
+    requests.push(JSON.parse(options.body));
+    if (requests.length === 1) await first.promise;
+    return Response.json({ device: tv, accepted: true, confirmed: false });
+  });
+
+  render(createElement(SmartHomePage));
+  const pad = await screen.findByRole("group", { name: "Pilot TV" });
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Aplikacja TV" }), { key: "Enter" });
+  assert.deepEqual(requests, []);
+  fireEvent.click(within(pad).getByRole("button", { name: "W lewo" }));
+  fireEvent.keyDown(pad, { key: "ArrowDown" });
+  fireEvent.keyDown(within(pad).getByRole("button", { name: "W lewo" }), { key: "Enter" });
+  assert.deepEqual(requests, [{ action: "remote", key: "left" }]);
+  first.resolve();
+  await waitFor(() => assert.deepEqual(requests, [
+    { action: "remote", key: "left" },
+    { action: "remote", key: "down" },
+    { action: "remote", key: "ok" },
+  ]));
+  await waitFor(() => assert.equal(screen.getByRole("combobox", { name: "Aplikacja TV" }).disabled, false));
+  fireEvent.click(screen.getByRole("button", { name: "Wstecz" }));
+  await waitFor(() => assert.deepEqual(requests.at(-1), { action: "remote", key: "back" }));
+});

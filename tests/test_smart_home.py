@@ -59,7 +59,7 @@ def smart_home_client(tmp_path, monkeypatch):
                     )
                 elif any(
                     f"/services/{domain}/" in request.url.path
-                    for domain in ("media_player", "script")
+                    for domain in ("media_player", "script", "remote")
                 ):
                     pass
                 elif request.url.path.endswith("select_option"):
@@ -534,20 +534,26 @@ def test_television_controls_only_configured_entities(smart_home_client):
     client, home = smart_home_client
     tv = "media_player.tv"
     apps = "select.tv_apps"
+    remote = "remote.tv"
     config_path = smart_home.CONFIG_DIR / "smart-home.json"
     config = json.loads(config_path.read_text())
     config["devices"].append({
         "entity_id": tv, "name": "Philips",
-        "television": {"apps": apps, "music_script": "script.tv_music"},
+        "television": {"apps": apps, "remote": remote, "music_script": "script.tv_music"},
     })
     config_path.write_text(json.dumps(config))
     home["detail_states"] = {
-        tv: {"state": "on", "attributes": {"supported_features": 1032, "is_volume_muted": False}},
+        tv: {
+            "state": "buffering",
+            "attributes": {"supported_features": 1032, "is_volume_muted": False},
+        },
         apps: {"state": "unknown", "attributes": {"options": ["Netflix", "YouTube", None]}},
+        remote: {"state": "off"},
     }
     observed = client.get(ROOT).json()[-1]["television"]
     assert observed == {
-        "volume_step": True, "muted": False, "apps": ["Netflix", "YouTube"], "music": True,
+        "volume_step": True, "muted": False, "apps": ["Netflix", "YouTube"],
+        "music": True, "remote": True,
     }
 
     url = f"{ROOT}/{tv}/television"
@@ -564,25 +570,38 @@ def test_television_controls_only_configured_entities(smart_home_client):
         {"action": "volume_down"},
         {"action": "app", "option": "Netflix"},
         {"action": "music"},
+        {"action": "remote", "key": "ok"},
     ):
         result = client.post(url, json=payload, headers=ORIGIN)
         assert result.status_code == 200 and result.json()["accepted"]
         assert not result.json()["confirmed"]
 
+    assert client.post(
+        url, json={"action": "remote", "key": "Standby"}, headers=ORIGIN,
+    ).status_code == 422
     mute = client.post(url, json={"action": "mute", "muted": True}, headers=ORIGIN).json()
-    assert mute["confirmed"] and mute["device"]["television"]["muted"]
+    assert mute["accepted"] and mute["confirmed"] and mute["device"]["television"]["muted"]
     assert home["commands"] == [
         ("/api/services/media_player/volume_down", {"entity_id": tv}),
         ("/api/services/select/select_option", {"entity_id": apps, "option": "Netflix"}),
         ("/api/services/script/tv_music", {}),
+        ("/api/services/remote/send_command", {"entity_id": remote, "command": "Confirm"}),
         ("/api/services/media_player/volume_mute", {"entity_id": tv, "is_volume_muted": True}),
     ]
 
+    home["confirm"] = False
+    pending = client.post(url, json={"action": "mute", "muted": False}, headers=ORIGIN).json()
+    assert pending["accepted"] and not pending["confirmed"]
+
     home["detail_states"][tv]["state"] = "off"
     home["detail_states"][apps]["state"] = "unavailable"
+    home["detail_states"][remote]["state"] = "unavailable"
     assert client.get(ROOT).json()[-1]["television"] == {
-        "volume_step": False, "muted": None, "apps": [], "music": True,
+        "volume_step": False, "muted": None, "apps": [], "music": True, "remote": False,
     }
     assert client.post(
         url, json={"action": "volume_up"}, headers=ORIGIN,
+    ).status_code == 422
+    assert client.post(
+        url, json={"action": "remote", "key": "ok"}, headers=ORIGIN,
     ).status_code == 422

@@ -16,6 +16,7 @@ import { History, type Period } from "./history";
 
 import { Scenes } from "./scenes";
 import { TelevisionDetails } from "./television";
+import { TelevisionRemote } from "./television-remote";
 
 const tabs = ["devices", "history", "scenes"] as const;
 
@@ -215,8 +216,7 @@ export default function SmartHomePage() {
           light: { ...item.light, member_brightness: { ...item.light.member_brightness, [device.entity_id]: level } },
         };
       }));
-      if (action.accepted) setFeedback("accepted");
-      else if (!action.confirmed) setFeedback("pending");
+      if (!action.confirmed) setFeedback(action.accepted ? "accepted" : "pending");
       return action.confirmed || action.accepted;
     } catch {
       setIssue("venom");
@@ -326,6 +326,11 @@ export default function SmartHomePage() {
                 )}
                 {device.television && (
                   <TelevisionDetails television={device.television} disabled={controlDisabled} copy={details.television}
+                    submit={command => submit(device, command)} />
+                )}
+                {device.television?.remote != null && (
+                  <TelevisionRemote copy={details.remote} offline={Boolean(issue) || !device.television.remote}
+                    busy={Boolean(pending)}
                     submit={command => submit(device, command)} />
                 )}
                 {device.vacuum_mode && <VacuumMode device={device} disabled={controlDisabled} copy={details}

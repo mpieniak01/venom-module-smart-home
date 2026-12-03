@@ -93,7 +93,9 @@ Zakładka **Sceny** korzysta z jawnych wpisów w `scenes`. Każdy wpis ma nazwę
 
 Dodaj kartę telewizora przez encję `media_player` z jawnym obiektem `television`.
 `apps` wskazuje selektor aplikacji w Home Assistant, a `music_script` skrypt Home Assistant
-odtwarzający zapisany link. Oba pola są opcjonalne. Głośność i wyciszenie są widoczne,
+odtwarzający zapisany link. Pole `remote` wskazuje encję pilota udostępnioną przez Home Assistant.
+Wszystkie trzy pola są opcjonalne. Pilot udostępnia strzałki, OK, Wstecz i Home. Gdy
+fokus jest na pilocie, można używać strzałek, Enter i Esc. Głośność i wyciszenie są widoczne,
 gdy telewizor zgłasza ich obsługę. Lista aplikacji pochodzi z bieżących opcji selektora.
 Panel potwierdza przyjęcie polecenia przez Home Assistant. Dla głośności krokowej i
 uruchamiania aplikacji sama odpowiedź nie określa stanu widocznego na telewizorze.
@@ -103,6 +105,7 @@ uruchamiania aplikacji sama odpowiedź nie określa stanu widocznego na telewizo
   "entity_id": "media_player.55pml9019_12",
   "name": "Philips TV",
   "television": {
+    "remote": "remote.55pml9019_12",
     "apps": "select.philips_titan_os_aplikacje_aplikacja",
     "music_script": "script.philips_titan_youtube_music"
   }

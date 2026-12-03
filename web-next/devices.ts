@@ -14,6 +14,7 @@ export type Light = {
 
 export type Metric = "pm25" | "filter_life" | "filter_used" | "filter_left";
 export type VacuumAction = "start" | "pause" | "stop" | "return_to_base";
+export type RemoteKey = "up" | "down" | "left" | "right" | "ok" | "back" | "home";
 export type Device = {
   entity_id: string;
   name: string;
@@ -25,6 +26,7 @@ export type Device = {
   energy_history?: boolean;
   light?: Light | null;
   television?: {
+    remote?: boolean | null;
     volume_step: boolean;
     muted: boolean | null;
     apps: string[];
@@ -45,7 +47,8 @@ export type LightSetting =
 type TelevisionCommand =
   | { action: "volume_up" | "volume_down" | "music" }
   | { action: "mute"; muted: boolean }
-  | { action: "app"; option: string };
+  | { action: "app"; option: string }
+  | { action: "remote"; key: RemoteKey };
 export type DeviceCommand =
   | { endpoint: "power"; data: { state: "on" | "off" } }
   | { endpoint: "light"; data: LightSetting }
@@ -66,6 +69,9 @@ export const detailsCopy = {
       lastChanged: "Ostatnia zmiana stanu", lastUpdated: "Ostatnia aktualizacja", colorMode: "Tryb koloru",
       effect: "Efekt światła", temperatureRange: "Zakres temperatury",
       values: { Charging: "Ładuje się", Vacuuming: "Odkurzanie", "No Faults": "Brak błędów", Color: "Kolor" } },
+    remote: { title: "Pilot TV", keyboard: "Klawiatura: strzałki, Enter i Esc.",
+      key: { up: "W górę", down: "W dół", left: "W lewo", right: "W prawo", ok: "OK",
+        back: "Wstecz", home: "Home" } },
     television: { up: "Głośniej", down: "Ciszej", mute: "Wycisz", unmute: "Wyłącz wyciszenie",
       apps: "Aplikacja TV", choose: "Uruchom aplikację", music: "Włącz muzykę z YouTube" },
     power: "Zasilanie", resume: "Wznów sprzątanie",
@@ -92,6 +98,9 @@ export const detailsCopy = {
       lastChanged: "Last state change", lastUpdated: "Last updated", colorMode: "Color mode",
       effect: "Light effect", temperatureRange: "Temperature range",
       values: { Charging: "Charging", Vacuuming: "Vacuuming", "No Faults": "No faults", Color: "Color" } },
+    remote: { title: "TV remote", keyboard: "Keyboard: arrow keys, Enter and Esc.",
+      key: { up: "Up", down: "Down", left: "Left", right: "Right", ok: "OK",
+        back: "Back", home: "Home" } },
     television: { up: "Volume up", down: "Volume down", mute: "Mute", unmute: "Unmute",
       apps: "TV app", choose: "Open an app", music: "Play music from YouTube" },
     power: "Power", resume: "Resume cleaning",
@@ -116,6 +125,9 @@ export const detailsCopy = {
       lastChanged: "Letzte Zustandsänderung", lastUpdated: "Letzte Aktualisierung", colorMode: "Farbmodus",
       effect: "Lichteffekt", temperatureRange: "Temperaturbereich",
       values: { Charging: "Wird geladen", Vacuuming: "Saugen", "No Faults": "Keine Fehler", Color: "Farbe" } },
+    remote: { title: "TV-Fernbedienung", keyboard: "Tastatur: Pfeiltasten, Enter und Esc.",
+      key: { up: "Nach oben", down: "Nach unten", left: "Nach links", right: "Nach rechts",
+        ok: "OK", back: "Zurück", home: "Home" } },
     television: { up: "Lauter", down: "Leiser", mute: "Stummschalten", unmute: "Ton einschalten",
       apps: "TV-App", choose: "App öffnen", music: "Musik von YouTube abspielen" },
     power: "Strom", resume: "Reinigung fortsetzen",

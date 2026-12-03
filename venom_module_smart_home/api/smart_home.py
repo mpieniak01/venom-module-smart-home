@@ -25,6 +25,7 @@ InfoEntityId = Annotated[
 ]
 LightId = Annotated[str, Field(pattern=r"^light\.[a-z0-9_]+$")]
 SelectId = Annotated[str, Field(pattern=r"^select\.[a-z0-9_]+$")]
+RemoteId = Annotated[str, Field(pattern=r"^remote\.[a-z0-9_]+$")]
 ScriptId = Annotated[str, Field(pattern=r"^script\.[a-z0-9_]+$")]
 SceneId = Annotated[str, Field(pattern=r"^scene\.[a-z0-9_]+$")]
 SceneKey = Annotated[str, Field(pattern=r"^[a-z0-9_]{1,60}$")]
@@ -33,6 +34,16 @@ SensorId = Annotated[str, Field(pattern=r"^sensor\.[a-z0-9_]+$")]
 Channel = Annotated[int, Field(strict=True, ge=0, le=255)]
 Metric = Literal["pm25", "filter_life", "filter_used", "filter_left"]
 Rgb = tuple[Channel, Channel, Channel]
+RemoteKey = Literal["up", "down", "left", "right", "ok", "back", "home"]
+REMOTE_KEYS: dict[RemoteKey, str] = {
+    "up": "CursorUp",
+    "down": "CursorDown",
+    "left": "CursorLeft",
+    "right": "CursorRight",
+    "ok": "Confirm",
+    "back": "Back",
+    "home": "Home",
+}
 VacuumAction = Literal["start", "pause", "stop", "return_to_base"]
 # Home Assistant VacuumEntityFeature, allowed starting states and observed results.
 VACUUM_ACTIONS: dict[VacuumAction, tuple[int, set[str], set[str]]] = {
@@ -57,6 +68,7 @@ class DetailEntityConfig(BaseModel):
 
 
 class TelevisionConfig(BaseModel):
+    remote: RemoteId | None = None
     apps: SelectId | None = None
     music_script: ScriptId | None = None
 
@@ -141,6 +153,7 @@ class PurifierState(SelectState):
 
 
 class TelevisionState(BaseModel):
+    remote: bool | None = None
     volume_step: bool
     muted: bool | None = None
     apps: list[str] = Field(default_factory=list)
@@ -241,6 +254,11 @@ class MuteCommand(TelevisionCommand):
 class AppCommand(TelevisionCommand):
     action: Literal["app"]
     option: Annotated[str, Field(min_length=1, max_length=100)]
+
+
+class RemoteCommand(TelevisionCommand):
+    action: Literal["remote"]
+    key: RemoteKey
 
 
 class MusicCommand(TelevisionCommand):
@@ -420,7 +438,7 @@ async def read_television(
 ) -> TelevisionState:
     # Home Assistant MediaPlayerEntityFeature: VOLUME_STEP and VOLUME_MUTE.
     features = attributes.get("supported_features")
-    if type(features) is not int or state not in {"on", "playing", "paused", "idle"}:
+    if type(features) is not int or state not in {"on", "playing", "paused", "idle", "buffering"}:
         features = 0
     muted = attributes.get("is_volume_muted")
     apps = []
@@ -432,7 +450,12 @@ async def read_television(
             apps = [
                 option for option in options if isinstance(option, str) and 1 <= len(option) <= 100
             ]
+    remote = None
+    if television.remote:
+        remote_state, _ = await read_entity(client, television.remote)
+        remote = remote_state in {"on", "off"}
     return TelevisionState(
+        remote=remote,
         volume_step=bool(features & 1024),
         muted=muted if features & 8 and isinstance(muted, bool) else None,
         apps=apps,
@@ -620,7 +643,8 @@ async def set_light(
 async def control_television(
     entity_id: EntityId,
     request: Annotated[
-        VolumeCommand | MuteCommand | AppCommand | MusicCommand, Field(discriminator="action")
+        VolumeCommand | MuteCommand | AppCommand | MusicCommand | RemoteCommand,
+        Field(discriminator="action"),
     ],
 ) -> PowerResult:
     config, token = load_config()
@@ -644,6 +668,9 @@ async def control_television(
         ):
             service = "select/select_option"
             data = {"entity_id": settings.apps, "option": request.option}
+        elif isinstance(request, RemoteCommand) and settings.remote and television.remote:
+            service = "remote/send_command"
+            data = {"entity_id": settings.remote, "command": REMOTE_KEYS[request.key]}
         elif isinstance(request, MusicCommand) and settings.music_script:
             service = f"script/{settings.music_script.partition('.')[2]}"
             data = {}
@@ -651,10 +678,12 @@ async def control_television(
             raise HTTPException(422, detail="television_action_unsupported")
         await query(client, "POST", f"services/{service}", json=data, timeout=30.0)
         if isinstance(request, MuteCommand):
-            return await confirm(
+            result = await confirm(
                 client, device, lambda observed: observed.television is not None
                 and observed.television.muted is request.muted,
             )
+            result.accepted = True
+            return result
         return PowerResult(device=current, confirmed=False, accepted=True)
 
 
@@ -770,8 +799,10 @@ async def events() -> StreamingResponse:
             entities.update(device.purifier.sensors.values())
         if device.vacuum_mode:
             entities.add(device.vacuum_mode)
-        if device.television and device.television.apps:
-            entities.add(device.television.apps)
+        if device.television:
+            entities.update(
+                entity for entity in (device.television.apps, device.television.remote) if entity
+            )
     entities.update(scene.entity_id for scene in config.scenes.values() if scene.entity_id)
     return StreamingResponse(
         state_changes(token, sorted(entities)), media_type="text/event-stream",
