@@ -30,6 +30,10 @@ _SCHEMA_VERSION = 3
 _MAX_SLEEP_SESSIONS = 14
 _MAX_WORKOUTS = 50
 _MI_FITNESS_PACKAGE = "com.xiaomi.wearable"
+_HEALTH_SAMPLE_METRICS = {
+    "heart_rate", "skin_temperature_delta", "speed", "power", "steps_cadence",
+    "cycling_pedaling_cadence",
+}
 _Key = TypeVar("_Key", date, datetime)
 
 
@@ -151,7 +155,7 @@ def record_health_deletions(
             """,
             (metric, identifier, revision, sequence, generation),
         )
-        # Heart rate samples use the original record identifier followed by "#<time>".
+        # Sample identifiers can include a timestamp suffix on the original record ID.
         connection.execute(
             """
             DELETE FROM activity_records
@@ -186,7 +190,7 @@ def live_records(
         if record.day is None:
             parent = (
                 record.external_id.split("#", 1)[0]
-                if record.metric == "heart_rate"
+                if record.metric in _HEALTH_SAMPLE_METRICS
                 else record.external_id
             )
             deleted = connection.execute(

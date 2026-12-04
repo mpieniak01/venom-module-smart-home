@@ -10,7 +10,7 @@ const { default: SmartHomePage } = createRequire(import.meta.url)(
   "../../../web-next/optional-modules/venom-module-smart-life/page.tsx",
 );
 
-const { mergeActivityDays, summarizeActivity } = createRequire(import.meta.url)(
+const { formatValue, selectActivityPeriodSeries, summarizeActivity } = createRequire(import.meta.url)(
   "../../../web-next/optional-modules/venom-module-smart-life/activity-data.ts",
 );
 
@@ -54,9 +54,15 @@ test("summarizes combined periods with one value per archive or live day", () =>
   const point = (day, value) => ({ day, value, coverage_days: 1 });
   const archive = { source: "archive", metric: "steps", points: [point("2026-12-03", 1500), point("2026-12-04", 15)] };
   const live = { source: "health_connect", metric: "steps", points: [point("2026-12-04", 942)] };
-  const merged = mergeActivityDays([archive, live], live, "7d");
-  assert.deepEqual(summarizeActivity(merged, "7d", "Europe/Warsaw"), { sum: 2442, average: 1221, days: 2 });
-  assert.equal(mergeActivityDays([archive, live], live, "24h"), null);
+  const merged = selectActivityPeriodSeries([archive, live], "7d");
+  assert.equal(merged.combined, true);
+  assert.deepEqual(summarizeActivity(merged.series, "7d", "Europe/Warsaw"), { sum: 2442, average: 1221, days: 2 });
+  assert.equal(selectActivityPeriodSeries([archive, live], "24h"), null);
+});
+
+test("keeps full metres in period summaries and kilometres in short readings", () => {
+  assert.equal(formatValue(1500.4, "m", "en", true), "1,500 m");
+  assert.equal(formatValue(1500, "m", "en"), "1.5 km");
 });
 
 function mockFetch(t, handler) {
@@ -786,7 +792,8 @@ test("applies the activity source to values, tables and workouts without another
     if (path.endsWith("/activity/capabilities")) return Response.json({ enabled: true });
     reads += 1;
     const payload = await activityResponse("7d", 300).json();
-    const [android] = payload.series;
+    const [android, sample] = payload.series;
+    sample.latest.at = "2026-12-03T09:30:00Z";
     for (const [source, value] of [["health_connect", 351], ["archive", 81]]) {
       payload.series.push({
         ...android, source, points: [{ ...android.points[0], value }],
@@ -806,6 +813,8 @@ test("applies the activity source to values, tables and workouts without another
   const steps = within(await screen.findByRole("region", { name: "Kroki" }));
   const filter = screen.getByRole("combobox", { name: "Źródło aktywności" });
   assert.equal(filter.value, "all");
+  assert.ok(steps.getByText("351 / 351"));
+  assert.ok(steps.getByText(/^Health Connect · Sumy dobowe · Suma okresu/));
   assert.ok(screen.getByText("Spacer z archiwum"));
 
   fireEvent.change(filter, { target: { value: "live" } });

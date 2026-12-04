@@ -172,20 +172,20 @@ export function summarizeActivity(series: ActivitySeries, period: ActivityPeriod
   return days ? { sum, average: sum / days, days } : null;
 }
 
-export function mergeActivityDays(series: ActivitySeries[], leading: ActivitySeries, period: ActivityPeriod) {
+export function selectActivityPeriodSeries(series: ActivitySeries[], period: ActivityPeriod) {
   if (period === "24h" || period === "all") return null;
   const archive = series.find(item => item.source === "archive");
   const live = series.find(item => item.source === "health_connect");
-  if (!archive || !live) return null;
-  const days = new Map(archive.points.filter(point => point.day && point.value != null).map(point => [point.day, point]));
-  const liveDays = new Set<string>();
-  for (const point of live.points) {
-    if (!point.day || point.value == null) continue;
-    liveDays.add(point.day);
-    days.set(point.day, point);
-  }
-  if (!liveDays.size || days.size === liveDays.size) return null;
-  return { ...leading, points: [...days.values()] };
+  if (!live) return archive ? { series: archive, combined: false } : null;
+  if (!archive) return { series: live, combined: false };
+
+  const livePoints = live.points.filter(point => point.day != null && point.value != null);
+  const liveDays = new Set(livePoints.map(point => point.day));
+  const archiveOnly = archive.points.filter(point =>
+    point.day != null && point.value != null && !liveDays.has(point.day));
+  if (!livePoints.length) return { series: archive, combined: false };
+  if (!archiveOnly.length) return { series: live, combined: false };
+  return { series: { ...live, points: [...archiveOnly, ...livePoints] }, combined: true };
 }
 
 export function activitySourceLabel(item: ActivityProvenance & { metric?: ActivityMetric }, copy: ActivityCopy) {
@@ -196,15 +196,15 @@ export function activitySourceLabel(item: ActivityProvenance & { metric?: Activi
   return copy.sources[item.source];
 }
 
-export function formatValue(value: number, unit: string, language: string, digits = unit === "steps" ? 0 : 1) {
-  const number = new Intl.NumberFormat(language, { maximumFractionDigits: digits });
+export function formatValue(value: number, unit: string, language: string, wholeUnits = false) {
+  const number = new Intl.NumberFormat(language, { maximumFractionDigits: wholeUnits || unit === "steps" ? 0 : 1 });
   if (unit === "min" && value >= 60) {
     const minutes = Math.round(value);
     const hoursText = new Intl.NumberFormat(language, { style: "unit", unit: "hour" }).format(Math.floor(minutes / 60));
     const minutesText = new Intl.NumberFormat(language, { style: "unit", unit: "minute" }).format(minutes % 60);
     return minutes % 60 > 0 ? hoursText + " " + minutesText : hoursText;
   }
-  if (unit === "m" && value >= 1000) return number.format(value / 1000) + " km";
+  if (unit === "m" && value >= 1000 && !wholeUnits) return number.format(value / 1000) + " km";
   const suffix = unit === "score" || unit === "steps" ? "" : unit;
   return suffix ? number.format(value) + " " + suffix : number.format(value);
 }

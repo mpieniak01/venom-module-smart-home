@@ -207,7 +207,8 @@ Connect, a **Archiwum** dane z archiwum Mi Fitness. Domyślne **Wszystkie**
 obejmuje także wcześniejsze importy jako osobne serie na wykresie.
 
 W zakresie **7, 30 i 90 dni** karta pokazuje **sumę / średnią dzienną**,
-zaokrąglone do pełnych jednostek, oraz liczbę dni z danymi. Gdy dostępne są
+zaokrąglone do pełnych jednostek, oraz liczbę dni z danymi. Podsumowanie
+dystansu używa pełnych metrów. Gdy dostępne są
 archiwum i Health Connect, podsumowanie **Wszystkie** wybiera po jednej
 wartości na dzień i używa Health Connect tam, gdzie źródła się pokrywają.
 Brakujące dni nie wchodzą do średniej. Bieżące wartości z niepełnej doby

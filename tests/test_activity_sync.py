@@ -460,6 +460,33 @@ def test_deletions_handle_sample_groups_delayed_messages_and_restoration(receive
     assert activity_data(db, "24h", "Europe/Warsaw", now=now)["series"][0]["latest"]["value"] == 72
 
 
+@pytest.mark.parametrize(("wire_type", "field", "stored_metric"), [
+    ("skin_temperature", "delta_celsius", "skin_temperature_delta"),
+    ("speed", "meters_per_second", "speed"),
+    ("power", "watts", "power"),
+    ("steps_cadence", "steps_per_minute", "steps_cadence"),
+    ("cycling_pedaling_cadence", "rpm", "cycling_pedaling_cadence"),
+])
+def test_parent_deletion_prevents_sample_replay(receiver, wire_type, field, stored_metric):
+    client, db = receiver
+    sample = {"uuid": "parent#12", "time": "2026-01-03T08:00:00Z", field: 10}
+    first = _envelope("2026-01-03T10:00:00Z", 4) | {wire_type: [sample]}
+    deletion = _envelope("2026-01-03T10:10:00Z", 5) | {
+        "deleted_records": [{"type": wire_type, "uuid": "parent"}],
+    }
+    assert _post(client, first).status_code == 204
+    assert _post(client, deletion).status_code == 204
+    assert _post(client, first).status_code == 204
+    with closing(sqlite3.connect(db)) as connection:
+        assert connection.execute("SELECT metric FROM activity_records").fetchall() == []
+    revived = _envelope("2026-01-03T10:20:00Z", 6) | {wire_type: [{**sample, field: 12}]}
+    assert _post(client, revived).status_code == 204
+    with closing(sqlite3.connect(db)) as connection:
+        assert connection.execute("SELECT metric, value FROM activity_records").fetchall() == [
+            (stored_metric, 12),
+        ]
+
+
 def test_new_install_can_sync_with_a_reset_counter(receiver, monkeypatch):
     client, db = receiver
     old = _envelope(

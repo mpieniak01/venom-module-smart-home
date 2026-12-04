@@ -9,7 +9,7 @@ import { useTheme } from "@/lib/theme";
 import { ActivityChart, SleepTimeline } from "./activity-charts";
 import {
   activityCopy, activityPeriods, activitySourceColors, activitySourceFilters, activitySourceLabel,
-  activityMetrics, defaultMetrics, formatValue, mergeActivityDays, summarizeActivity, type ActivityCopy, type ActivityData, type ActivityMetric,
+  activityMetrics, defaultMetrics, formatValue, selectActivityPeriodSeries, summarizeActivity, type ActivityCopy, type ActivityData, type ActivityMetric,
   type ActivityPeriod, type ActivitySeries, type ActivitySource, type ActivitySourceFilter, type SleepSession,
 } from "./activity-data";
 import { api } from "./devices";
@@ -127,8 +127,9 @@ function MetricCard({ metric, series, sessions, period, timezone, copy, language
     .sort((a, b) => Date.parse(b.latest.at) - Date.parse(a.latest.at) ||
       headlineSourceOrder[a.source] - headlineSourceOrder[b.source]);
   const leading = readings[0];
-  const combined = leading ? mergeActivityDays(series, leading, period) : null;
-  const summary = leading ? summarizeActivity(combined ?? leading, period, timezone) : null;
+  const periodSelection = selectActivityPeriodSeries(series, period);
+  const summarySeries = periodSelection?.series ?? leading;
+  const summary = summarySeries ? summarizeActivity(summarySeries, period, timezone) : null;
   const pointLabel = period === "all" ? copy.perMonth : period !== "24h" ? copy.perDay :
     metric === "steps" ? copy.perHour : copy.raw;
   const hasChart = series.some(item => item.points.some(point => point.value != null));
@@ -140,18 +141,20 @@ function MetricCard({ metric, series, sessions, period, timezone, copy, language
         </div>
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-theme-primary">{label}</h2>
-          {leading && leading.latest?.value != null ? (
+          {leading && summarySeries && leading.latest?.value != null ? (
             <>
               <p className="text-2xl font-semibold tabular-nums tracking-tight text-theme-primary">
                 {summary
-                  ? `${formatValue(summary.sum, leading.unit, language, 0)} / ${formatValue(summary.average, leading.unit, language, 0)}`
+                  ? `${formatValue(summary.sum, summarySeries.unit, language, true)} / ${formatValue(summary.average, summarySeries.unit, language, true)}`
                   : formatValue(leading.latest.value, leading.unit, language)}
               </p>
               <p className="text-xs text-theme-secondary">
-                {combined ? copy.combinedSources : activitySourceLabel(leading, copy)} · {summary ? (
+                {periodSelection?.combined ? copy.combinedSources : activitySourceLabel(summarySeries, copy)} · {summary ? (
                   <>{copy.periodTotal} / {copy.periodAverage} · {copy.coverage}{" "}
                     {new Intl.NumberFormat(language).format(summary.days)}
-                    {leading.source !== "archive" && leading.latest.partial && <span> · {copy.partial}</span>}</>
+                    {summarySeries.source !== "archive" &&
+                      summarySeries.points.some(point => point.value != null && point.partial) &&
+                      <span> · {copy.partial}</span>}</>
                 ) : (
                   <><time dateTime={leading.latest.at}>{date.format(new Date(leading.latest.at))}</time>
                     {leading.latest.partial && <span> · {copy.partial}</span>}</>
