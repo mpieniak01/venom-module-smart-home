@@ -1,6 +1,8 @@
+from asyncio import run
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -10,6 +12,9 @@ from venom_module_smart_home.activity_store import (
     open_store,
     upsert_records,
 )
+from venom_module_smart_home.activity_summary import summarize_activity
+from venom_module_smart_home.api import activity
+from venom_module_smart_home.conversation import create_provider
 
 
 def instant(value: str) -> datetime:
@@ -47,6 +52,47 @@ def by_series(data: dict, metric: str, source: str) -> dict:
     return next(
         item for item in data["series"] if item["metric"] == metric and item["source"] == source
     )
+
+
+def test_watch_block_uses_local_day_and_one_reading_per_metric_and_day(tmp_path, monkeypatch):
+    path = tmp_path / "activity.sqlite3"
+    workout = record("workout", "archive", "2026-12-04T09:00", 30, end="2026-12-04T09:30")
+    write(
+        path,
+        record("steps", "archive", "2026-12-02T00:00", 900, day="2026-12-02"),
+        record("steps", "archive", "2026-12-03T00:00", 100, day="2026-12-03"),
+        record("steps", "health_connect", "2026-12-03T00:00", 200, day="2026-12-03"),
+        record("steps", "health_connect", "2026-12-04T00:00", 500, day="2026-12-04"),
+        record("steps", "mi_fitness", "2026-12-04T08:00", 500),
+        record("distance", "health_connect", "2026-12-04T00:00", 2200, day="2026-12-04"),
+        record("sleep", "health_connect", "2026-12-03T22:20", 400, end="2026-12-04T05:00"),
+        record("sleep", "mi_fitness", "2026-12-03T22:20", 400, end="2026-12-04T05:00"),
+        record("spo2", "health_connect", "2026-12-04T06:00", 97),
+        workout, replace(workout, source="health_connect"),
+    )
+    now = instant("2026-12-04T12:00")
+    weekly = summarize_activity(activity_data(path, "7d", "Europe/Warsaw", now))
+    assert "Kroki: 1 600 (suma, dni z danymi: 3)" in weekly
+    assert "Treningi w zestawieniu: 1, 30 min" in weekly
+    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_ENABLED", "true")
+    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_TIMEZONE", "Europe/Warsaw")
+    monkeypatch.setattr(activity, "resolve_module_state_path", lambda **_: path)
+    monkeypatch.setattr(activity, "activity_data", lambda *args: activity_data(*args, now=now))
+    provider = create_provider(None)
+    allowed = SimpleNamespace(operator_access=True)
+    assert provider.accepts("/dom zegarek dziś", allowed)
+    summary = run(provider.handle("/dom zegarek dziś", allowed))
+    assert "Aktywność · dzisiaj" in summary
+    assert "Kroki: 500" in summary
+    assert "Dystans: 2,20 km" in summary
+    assert "Sen: 6 godz. 40 min" in summary
+    assert "SpO₂: 97,0 %" in summary
+    assert "niepełną dobę" in summary
+    assert run(provider.handle("dane z zegarka z ostatnich 7 dni", allowed)) == weekly
+    denied = run(provider.handle("/dom zegarek", SimpleNamespace(operator_access=False)))
+    assert "zaufanego panelu" in denied and "Kroki" not in denied
+    monkeypatch.delenv("VENOM_SMART_HOME_ACTIVITY_ENABLED")
+    assert "wyłączona" in run(provider.handle("/dom zegarek", allowed))
 
 
 def test_does_not_create_database_on_read_and_rolls_back(tmp_path):

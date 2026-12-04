@@ -63,6 +63,21 @@ Home Assistant pozostaje centralą urządzeń, a Venom jest panelem codziennego 
 
 `power_control` pozwala włączać i wyłączać skonfigurowane encje `light` i `switch`. Dla odkurzacza dodaj `vacuum_control: true` do wpisu w `devices`, aby udostępnić jego akcje. Po poleceniu moduł odczytuje stan z Home Assistanta i pokazuje, czy został potwierdzony. Aby pokazać przełącznik kamery, dodaj encję `switch` wystawioną przez integrację Xiaomi z `device_type: "camera"` i `power_control: true`.
 
+W czacie i głosie Venoma Full polecenia „włącz lampkę”, „zgaś lampkę” oraz pytanie „czy lampka świeci?” używają nazwy z panelu. Możesz też wpisać `/dom wlacz lampke` lub `/dom stan Lampka`. Polskie znaki są opcjonalne we wpisywanym poleceniu. Dodatkowe nazwy urządzenia można wpisać w `conversation_aliases`, np. `["światło na biurku"]`. Wystarczy jedna pisownia aliasu. Polecenia sterujące wymagają dostępu operatora i obsługi zasilania przez urządzenie.
+
+`/dom urządzenia` wyświetla nazwy z panelu. `/dom możliwości Żyrandol` podaje ustawienia zgłoszone przez urządzenie, a `/dom stan Oczyszczacz – kuchnia` pokazuje jego stan, bieżący tryb i dostępne pomiary.
+
+| Obszar | Przykładowe polecenia |
+| --- | --- |
+| Światła i Ambilight | „Ustaw jasność lampki na 40%”, „ustaw kolor Żyrandol na niebieski”, „ustaw temperaturę barwową Lampka na 3000 K”, „ustaw efekt Ambilight na video_standard” |
+| Odkurzacz | „Uruchom odkurzacz”, „wstrzymaj odkurzacz”, „zatrzymaj odkurzacz”, „odeślij odkurzacz do bazy”, „ustaw tryb odkurzacza na mopowanie” |
+| Oczyszczacz | „Ustaw tryb Oczyszczacz – kuchnia na automatyczny”, `/dom odczyty Oczyszczacz – kuchnia` |
+| Telewizor | „Pogłośnij telewizor”, „wycisz telewizor”, „uruchom aplikację Netflix na Philips TV”, „odtwórz muzykę na telewizorze”, `/dom pilot Philips TV góra` |
+| Sceny | `/dom sceny`, „włącz scenę Wieczór” |
+| Aktywność | `/dom zegarek`, `/dom zegarek 7 dni`, `/dom zegarek 30 dni` |
+
+Podsumowanie zegarka obejmuje dostępne dane o ruchu, śnie, pomiarach i treningach. Domyślnie pokazuje bieżącą dobę w strefie ustawionej dla aktywności. Dla każdej metryki wybiera po jednej wartości na dzień, z pierwszeństwem Health Connect. Dłuższy zakres pokazuje sumy lub średnie wraz z liczbą dni z danymi. Blok zawiera czas ostatniej synchronizacji, jeżeli jest zapisany.
+
 Dla oczyszczacza można dodać obiekt `purifier` do urządzenia w `devices`. `mode` wskazuje encję `select`, a `sensors` przypisuje encje `sensor` do pomiarów.
 
 ```json

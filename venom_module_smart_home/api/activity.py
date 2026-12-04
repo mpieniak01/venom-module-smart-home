@@ -22,9 +22,13 @@ Period = Literal["24h", "7d", "30d", "90d", "all"]
 NO_STORE = {"Cache-Control": "no-store"}
 
 
+def activity_enabled() -> bool:
+    value = os.getenv("VENOM_SMART_HOME_ACTIVITY_ENABLED", "").strip().lower()
+    return value in {"1", "true", "yes", "on"}
+
+
 def _activity_allowed(request: Request) -> bool:
-    enabled = os.getenv("VENOM_SMART_HOME_ACTIVITY_ENABLED", "").strip().lower()
-    if enabled not in {"1", "true", "yes", "on"}:
+    if not activity_enabled():
         return False
 
     hosts = request.headers.getlist("host")
@@ -55,11 +59,14 @@ def series(request: Request, response: Response, period: Period = "7d") -> dict:
     if not _activity_allowed(request):
         raise HTTPException(403, detail="activity_local_access_required", headers=NO_STORE)
 
+    response.headers.update(NO_STORE)
+    return load_activity(period)
+
+
+def load_activity(period: str) -> dict:
     try:
         path = resolve_module_state_path(module_id="smart_home", file_name="activity.sqlite3")
-        result = activity_data(path, period, activity_timezone_name())
+        return activity_data(path, period, activity_timezone_name())
     except (OSError, sqlite3.Error, ValueError, ZoneInfoNotFoundError) as exc:
         logger.warning("Activity data unavailable", exc_info=True)
         raise HTTPException(503, detail="activity_data_unavailable", headers=NO_STORE) from exc
-    response.headers.update(NO_STORE)
-    return result

@@ -87,6 +87,7 @@ class TelevisionConfig(BaseModel):
 class DeviceConfig(BaseModel):
     entity_id: EntityId
     name: str
+    conversation_aliases: list[AppName] = Field(default_factory=list, max_length=24)
     power_control: bool = False
     vacuum_control: bool = False
     vacuum_mode: SelectId | None = None
@@ -254,6 +255,11 @@ class EffectRequest(LightSetting):
     value: Annotated[str, Field(min_length=1, max_length=100)]
 
 
+LightRequest = (
+    BrightnessRequest | RawBrightnessRequest | ColorRequest | TemperatureRequest | EffectRequest
+)
+
+
 class ModeRequest(BaseModel):
     mode: Annotated[str, Field(min_length=1, max_length=100)]
 
@@ -290,6 +296,11 @@ class YouTubeLinkCommand(TelevisionCommand):
     url: Annotated[str, Field(min_length=1, max_length=2048)]
 
 
+TVRequest = (
+    VolumeCommand | MuteCommand | AppCommand | MusicCommand | RemoteCommand | YouTubeLinkCommand
+)
+
+
 class PowerResult(BaseModel):
     device: DeviceState
     confirmed: bool
@@ -317,10 +328,14 @@ def smart_home_request(request: Request) -> None:
         expected_origin = f"{request.url.scheme}://{request.url.netloc}"
         if request.headers.get("origin") != expected_origin:
             raise HTTPException(403, detail="same_origin_required")
-        try:
-            ensure_module_mutation_allowed(module_id="smart_home", operation_name="device_control")
-        except PermissionError as exc:
-            raise HTTPException(403, detail="mutation_disabled") from exc
+        require_device_control()
+
+
+def require_device_control() -> None:
+    try:
+        ensure_module_mutation_allowed(module_id="smart_home", operation_name="device_control")
+    except PermissionError as exc:
+        raise HTTPException(403, detail="mutation_disabled") from exc
 
 
 async def start_configured_home_assistant() -> None:
@@ -360,13 +375,20 @@ router = APIRouter(
 router.include_router(activity_router)
 
 
-def load_config() -> tuple[SmartHomeConfig, str]:
+def load_device_config() -> SmartHomeConfig:
     try:
-        config = SmartHomeConfig.model_validate_json(
+        return SmartHomeConfig.model_validate_json(
             (CONFIG_DIR / "smart-home.json").read_text(encoding="utf-8")
         )
-        token = (CONFIG_DIR / "smart-home.token").read_text(encoding="utf-8").strip()
     except (OSError, ValidationError, UnicodeError) as exc:
+        raise HTTPException(503, detail="not_configured") from exc
+
+
+def load_config() -> tuple[SmartHomeConfig, str]:
+    config = load_device_config()
+    try:
+        token = (CONFIG_DIR / "smart-home.token").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError) as exc:
         raise HTTPException(503, detail="not_configured") from exc
     if not token:
         raise HTTPException(503, detail="not_configured")
@@ -587,10 +609,14 @@ async def device_info(entity_id: EntityId, response: Response) -> DeviceInfo:
     device = configured_device(config, entity_id)
     response.headers["Cache-Control"] = "no-store"
     async with home_assistant_client(token) as client:
-        primary, *readings = await asyncio.gather(
-            read_snapshot(client, device.entity_id),
-            *(read_snapshot(client, entry.entity_id) for entry in device.details),
-        )
+        return await read_device_info(client, device)
+
+
+async def read_device_info(client: httpx.AsyncClient, device: DeviceConfig) -> DeviceInfo:
+    primary, *readings = await asyncio.gather(
+        read_snapshot(client, device.entity_id),
+        *(read_snapshot(client, entry.entity_id) for entry in device.details),
+    )
     light_attrs = primary.attributes if device.entity_id.startswith("light.") else {}
     return DeviceInfo(
         state=primary.state,
@@ -620,27 +646,33 @@ def observed_power_state(device: DeviceState) -> str | None:
 async def set_power(entity_id: str, request: PowerRequest) -> PowerResult:
     config, token = load_config()
     device = configured_device(config, entity_id)
+    return await apply_power(device, token, request.state)
+
+
+async def apply_power(
+    device: DeviceConfig, token: str, target: Literal["on", "off"]
+) -> PowerResult:
     domain = device.entity_id.split(".", 1)[0]
     if not device.power_control or domain not in {"light", "switch", "media_player"}:
         raise HTTPException(403, detail="power_not_allowed")
     async with home_assistant_client(token) as client:
         current = await read_device(client, device)
         state = observed_power_state(current)
-        if state == request.state:
+        if state == target:
             return PowerResult(device=current, confirmed=True)
         if state not in {"on", "off"}:
             raise HTTPException(409, detail="device_unavailable")
         if current.television is not None:
             power = current.television.power
-            supported = power.can_turn_on if request.state == "on" else power.can_turn_off
+            supported = power.can_turn_on if target == "on" else power.can_turn_off
             if not supported:
                 raise HTTPException(422, detail="power_action_unsupported")
         await query(
-            client, "POST", f"services/{domain}/turn_{request.state}",
+            client, "POST", f"services/{domain}/turn_{target}",
             json={"entity_id": device.entity_id},
         )
         return await confirm(
-            client, device, lambda observed: observed_power_state(observed) == request.state,
+            client, device, lambda observed: observed_power_state(observed) == target,
         )
 
 
@@ -648,6 +680,10 @@ async def set_power(entity_id: str, request: PowerRequest) -> PowerResult:
 async def control_vacuum(entity_id: str, request: VacuumRequest) -> PowerResult:
     config, token = load_config()
     device = configured_device(config, entity_id)
+    return await apply_vacuum(device, token, request)
+
+
+async def apply_vacuum(device: DeviceConfig, token: str, request: VacuumRequest) -> PowerResult:
     if not device.vacuum_control or not device.entity_id.startswith("vacuum."):
         raise HTTPException(403, detail="vacuum_control_not_allowed")
     async with home_assistant_client(token) as client:
@@ -675,6 +711,10 @@ async def set_light(
 ) -> PowerResult:
     config, token = load_config()
     device = configured_device(config, entity_id)
+    return await apply_light(device, token, request)
+
+
+async def apply_light(device: DeviceConfig, token: str, request: LightRequest) -> PowerResult:
     if not device.power_control or not device.entity_id.startswith("light."):
         raise HTTPException(403, detail="power_not_allowed")
     async with home_assistant_client(token) as client:
@@ -750,6 +790,10 @@ async def control_television(
 ) -> PowerResult:
     config, token = load_config()
     device = configured_device(config, entity_id)
+    return await apply_tv(device, token, request)
+
+
+async def apply_tv(device: DeviceConfig, token: str, request: TVRequest) -> PowerResult:
     settings = device.television
     if settings is None:
         raise HTTPException(403, detail="television_control_not_allowed")
@@ -807,6 +851,12 @@ async def control_television(
 async def set_purifier_mode(entity_id: str, request: ModeRequest) -> PowerResult:
     config, token = load_config()
     device = configured_device(config, entity_id)
+    return await apply_purifier_mode(device, token, request)
+
+
+async def apply_purifier_mode(
+    device: DeviceConfig, token: str, request: ModeRequest
+) -> PowerResult:
     if device.purifier is None or not device.power_control:
         raise HTTPException(403, detail="power_not_allowed")
     async with home_assistant_client(token) as client:
@@ -830,6 +880,10 @@ async def set_purifier_mode(entity_id: str, request: ModeRequest) -> PowerResult
 async def set_vacuum_mode(entity_id: str, request: ModeRequest) -> PowerResult:
     config, token = load_config()
     device = configured_device(config, entity_id)
+    return await apply_vacuum_mode(device, token, request)
+
+
+async def apply_vacuum_mode(device: DeviceConfig, token: str, request: ModeRequest) -> PowerResult:
     if not device.entity_id.startswith("vacuum.") or not device.vacuum_control:
         raise HTTPException(403, detail="vacuum_control_not_allowed")
     if not device.vacuum_mode:
@@ -885,6 +939,12 @@ async def activate_scene(scene_id: SceneKey) -> dict[str, bool]:
     scene = config.scenes.get(scene_id)
     if scene is None:
         raise HTTPException(404, detail="scene_not_found")
+    return await apply_scene(config, token, scene)
+
+
+async def apply_scene(
+    config: SmartHomeConfig, token: str, scene: SceneConfig
+) -> dict[str, bool]:
     if not scene_enabled(config, scene):
         raise HTTPException(403, detail="scene_not_allowed")
     async with home_assistant_client(token) as client:
