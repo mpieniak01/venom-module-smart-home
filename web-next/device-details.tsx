@@ -57,7 +57,7 @@ function RangeField({ icon, label, name, value, display, min, max, gradient, onC
         <span className="whitespace-nowrap font-medium tabular-nums text-theme-primary">{display}</span>
       </span>
       <span className="relative flex items-center" style={{ height: 40 }}>
-        <span data-smart-home-range-track aria-hidden className="pointer-events-none absolute inset-x-0 h-2 overflow-hidden rounded-full bg-theme-overlay-strong">
+        <span data-smart-home-range-track aria-hidden className="pointer-events-none absolute h-2 overflow-hidden rounded-full bg-theme-overlay-strong">
           {gradient ? <span className="block h-full" style={{ background: "linear-gradient(90deg, #f59e0b, #fffbeb, #7dd3fc)" }} /> :
             <span className="block h-full rounded-full bg-violet-500" style={{ width: fill + "%" }} />}
         </span>

@@ -1,7 +1,7 @@
 "use client";
 
 import { Camera, CheckCircle2, ChevronDown, Fan, Lightbulb, Plug, RefreshCw, Tv, WifiOff } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -231,12 +231,38 @@ export default function SmartHomePage() {
     }
   }
 
-  const devicesById = new Map(devices?.map(device => [device.entity_id, device]));
-  const groupedAmbilight = new Set(devices?.map(device => device.television?.ambilight));
+  const allDevices = devices ?? [];
+  const devicesById = new Map(allDevices.map(device => [device.entity_id, device]));
+  const groupedAmbilight = new Set(allDevices.map(device => device.television?.ambilight));
+  const visibleDevices = allDevices.filter(device => !groupedAmbilight.has(device.entity_id));
+  const primaryTv = visibleDevices.length > 2 ? visibleDevices.find(device => device.television) : undefined;
+  const deviceRows = Math.ceil((visibleDevices.length - 1) / 2);
 
   return (
     <section aria-labelledby="smart-home-heading" className="space-y-3 sm:space-y-6 sm:p-8">
       <style>{`
+        [data-smart-home-range-track] {
+          inset-inline: 0;
+        }
+        @media (width >= 64rem) {
+          [data-smart-home-device-grid] {
+            align-items: start;
+            gap: 1rem;
+          }
+          [data-smart-home-device-grid] > article {
+            min-height: 0;
+          }
+          [data-smart-home-range-track] {
+            height: 10px;
+            outline: 1px solid color-mix(in srgb, var(--text-secondary) 45%, transparent);
+          }
+        }
+        @media (width >= 80rem) {
+          [data-smart-home-primary-tv] {
+            grid-column: 3;
+            grid-row: 1 / span var(--smart-home-device-rows);
+          }
+        }
         @media (width < 64rem) {
           [data-smart-home-device-heading] {
             flex-direction: row-reverse;
@@ -315,8 +341,9 @@ export default function SmartHomePage() {
       </section>
       <section role="tabpanel" id="smart-home-panel-devices" aria-labelledby="smart-home-tab-devices"
         hidden={tab !== "devices"}>
-      <div className="grid gap-2 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
-        {devices?.filter(device => !groupedAmbilight.has(device.entity_id)).map((device) => {
+      <div data-smart-home-device-grid className="grid gap-2 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3"
+        style={primaryTv ? { "--smart-home-device-rows": deviceRows } as CSSProperties : undefined}>
+        {visibleDevices.map((device) => {
           const ambilight = devicesById.get(device.television?.ambilight ?? "");
           const ambilightPowerAvailable = ambilight?.state === "on" || ambilight?.state === "off";
           const camera = device.device_type === "camera" || device.entity_id.startsWith("camera.");
@@ -339,12 +366,12 @@ export default function SmartHomePage() {
           const expanded = expandedDevice === device.entity_id;
           const controlsId = "smart-home-controls-" + device.entity_id;
           return (
-            <article key={device.entity_id}
+            <article key={device.entity_id} data-smart-home-primary-tv={device === primaryTv ? true : undefined}
               className="glass-panel flex items-start rounded-2xl p-3 sm:min-h-36 sm:p-5">
               <div className="min-w-0 flex-1">
                 <header className="space-y-1">
                   <div data-smart-home-device-heading className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                    <DeviceInfo device={device} devices={devices} copy={details} language={language} states={copy.states}
+                    <DeviceInfo device={device} devices={allDevices} copy={details} language={language} states={copy.states}
                       icon={<Icon className={!issue && powerOn ? "h-5 w-5 shrink-0 text-amber-400" : "h-5 w-5 shrink-0 text-theme-muted"} aria-hidden />}
                       onHistory={() => {
                         setHistoryDevice(device.entity_id);
@@ -385,7 +412,7 @@ export default function SmartHomePage() {
                       </p>
                     )}
                     {device.light && device.power_control && (
-                      <LightDetails key={issue ?? device.state} light={device.light} name={device.name} devices={devices} copy={details}
+                      <LightDetails key={issue ?? device.state} light={device.light} name={device.name} devices={allDevices} copy={details}
                         disabled={Boolean(issue) || device.state !== "on"} busy={Boolean(pending)}
                         submit={command => submit(device, command)} />
                     )}
@@ -425,7 +452,7 @@ export default function SmartHomePage() {
                         )}
                         {ambilight.light && ambilight.power_control && (
                           <LightDetails key={issue ?? ambilight.state} light={ambilight.light}
-                            name={ambilight.name} devices={devices} copy={details}
+                            name={ambilight.name} devices={allDevices} copy={details}
                             disabled={Boolean(issue) || ambilight.state !== "on"} busy={Boolean(pending)}
                             submit={command => submit(ambilight, command)} />
                         )}
