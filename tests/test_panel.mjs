@@ -760,6 +760,46 @@ test("only requests personal activity after selecting the enabled tab and uses t
   assert.equal(Boolean(screen.queryByRole("region", { name: "Dystans" })), false);
 });
 
+test("shows today's Health Connect total above the hourly chart for both live filters", async (t) => {
+  t.after(cleanup);
+  t.mock.method(globalThis, "fetch", async path => {
+    if (path.endsWith("/devices")) return Response.json([]);
+    if (path.endsWith("/activity/capabilities")) return Response.json({ enabled: true });
+    const period = new URL(path, "http://localhost").searchParams.get("period");
+    const payload = await activityResponse(period, 547).json();
+    if (period === "24h") {
+      const [android, watch] = payload.series;
+      android.synced = true;
+      watch.synced = true;
+      payload.today_totals = {
+        steps: { value: 1295, unit: "steps", at: "2026-12-03T19:42:00Z" },
+        distance: { value: 460, unit: "m", at: null },
+      };
+    }
+    return Response.json(payload);
+  });
+
+  render(createElement(SmartHomePage));
+  fireEvent.click(await screen.findByRole("tab", { name: "Aktywność użytkownika" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Zakres aktywności" }), { target: { value: "24h" } });
+  const steps = within(screen.getByRole("region", { name: "Kroki" }));
+  const total = new Intl.NumberFormat("pl").format(1295);
+  assert.ok(await steps.findByText(total));
+  assert.ok(steps.getByText(/^Dzisiaj · Health Connect/));
+  assert.ok(steps.getByRole("img", { name: "Kroki" }));
+  const distance = within(screen.getByRole("region", { name: "Dystans" }));
+  assert.ok(distance.getByText("460 m"));
+
+  const filter = screen.getByRole("combobox", { name: "Źródło aktywności" });
+  fireEvent.change(filter, { target: { value: "live" } });
+  assert.ok(steps.getByText(total));
+  assert.ok(steps.getByText("Próbka Androida"));
+  assert.ok(steps.getByText("Próbka Mi Fitness"));
+  fireEvent.change(filter, { target: { value: "archive" } });
+  assert.equal(steps.queryByText(total), null);
+  assert.equal(steps.queryByText("Próbka Androida"), null);
+});
+
 test("refreshes visible activity when the browser returns to the panel", async (t) => {
   t.after(cleanup);
   const visibility = Object.getOwnPropertyDescriptor(document, "visibilityState");

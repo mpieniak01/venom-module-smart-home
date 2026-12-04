@@ -21,7 +21,12 @@ from venom_core.core.module_data_policy import (
     resolve_module_state_path,
 )
 
-from venom_module_smart_home.activity_store import ActivityRecord, open_store, upsert_records
+from venom_module_smart_home.activity_store import (
+    ActivityRecord,
+    health_sample_source,
+    open_store,
+    upsert_records,
+)
 
 _ARCHIVE_DAY = "hlth_center_aggregated_fitness_data.csv"
 _ARCHIVE_RAW = "hlth_center_fitness_data.csv"
@@ -388,24 +393,13 @@ def _archive_records(path: Path, stats: ImportStats) -> Iterator[ActivityRecord]
                 yield from records
 
 
-def _health_source(package: Any) -> str | None:
-    if package == "com.xiaomi.wearable":
-        return "mi_fitness"
-    if isinstance(package, str) and (
-        package in {"android", "com.android.healthconnect.controller"}
-        or package.startswith("com.android.healthconnect.phone.")
-    ):
-        return "android"
-    return None
-
-
 def _health_record(
     group: str,
     data: dict[str, Any],
     lower: datetime,
     upper: datetime,
 ) -> ActivityRecord | None:
-    source = _health_source(data.get("source"))
+    source = health_sample_source(data.get("source"))
     if source is None:
         return None
 

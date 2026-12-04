@@ -313,6 +313,16 @@ export default function SmartHomePage() {
     }
   }
 
+  function refreshPanel() {
+    setCapabilityRevision(revision => revision + 1);
+    if (tab === "activity") {
+      setActivityRevision(revision => revision + 1);
+      return;
+    }
+    if (tab === "history") setHistoryRevision(revision => revision + 1);
+    void refresh(true);
+  }
+
   const allDevices = devices ?? [];
   const devicesById = new Map(allDevices.map(device => [device.entity_id, device]));
   const groupedAmbilight = new Set(allDevices.map(device => device.television?.ambilight));
@@ -325,6 +335,38 @@ export default function SmartHomePage() {
       <style>{`
         [data-smart-home-range-track] {
           inset-inline: 0;
+        }
+        @media (max-width: 800px) {
+          [data-module-presentation="embedded"] [data-smart-life-header],
+          [data-module-presentation="embedded"] [data-smart-home-status="online"]:not(:has([data-smart-home-feedback])),
+          [data-module-presentation="embedded"] [data-smart-home-status="online"] [data-smart-home-status-summary] {
+            display: none;
+          }
+          [data-module-presentation="embedded"] [data-smart-home-retry] {
+            display: inline-flex;
+          }
+          [data-module-presentation="embedded"] [data-smart-home-device-grid] > article {
+            min-block-size: 5rem;
+            padding-block: 0.875rem;
+          }
+          [data-module-presentation="embedded"] [data-smart-home-device-heading] {
+            min-block-size: 3.25rem;
+          }
+          [data-module-presentation="embedded"] [data-smart-home-range-hit] {
+            --smart-home-range-height: 48px;
+            --smart-home-range-thumb-size: 24px;
+          }
+          [data-module-presentation="embedded"] [data-smart-home-range-track] {
+            height: 12px;
+          }
+          [data-module-presentation="embedded"] [data-smart-home-range-hit] input::-webkit-slider-thumb {
+            width: var(--smart-home-range-thumb-size);
+            height: var(--smart-home-range-thumb-size);
+          }
+          [data-module-presentation="embedded"] [data-smart-home-range-hit] input::-moz-range-thumb {
+            width: var(--smart-home-range-thumb-size);
+            height: var(--smart-home-range-thumb-size);
+          }
         }
         @media (width >= 64rem) {
           [data-smart-home-status] {
@@ -387,17 +429,9 @@ export default function SmartHomePage() {
           }
         }
       `}</style>
-      <header className="flex items-center justify-between gap-2 sm:gap-4">
+      <header data-smart-life-header className="flex items-center justify-between gap-2 sm:gap-4">
         <h1 id="smart-home-heading" className="text-2xl font-semibold text-theme-primary sm:text-3xl">Smart Life</h1>
-        <Button type="button" variant="outline" aria-label={copy.refresh} className="h-11" onClick={() => {
-          setCapabilityRevision(revision => revision + 1);
-          if (tab === "activity") {
-            setActivityRevision(revision => revision + 1);
-            return;
-          }
-          if (tab === "history") setHistoryRevision(revision => revision + 1);
-          void refresh(true);
-        }}
+        <Button type="button" variant="outline" aria-label={copy.refresh} className="h-11" onClick={refreshPanel}
           disabled={tab !== "activity" && (refreshing || Boolean(pending))}>
           <RefreshCw className={tab !== "activity" && refreshing ? "size-4 animate-spin" : "size-4"} aria-hidden />
           <span className="hidden lg:block">{copy.refresh}</span>
@@ -436,13 +470,16 @@ export default function SmartHomePage() {
       <section id="smart-life-panel-home" role={activityEnabled ? "tabpanel" : undefined}
         aria-labelledby={activityEnabled ? "smart-life-tab-home" : undefined}
         className="space-y-3 sm:space-y-4" hidden={area !== "home"}>
-        {area === "home" && <div data-smart-home-status role="status" className="space-y-2 text-sm text-theme-secondary">
-          <p className="flex items-start gap-2">
+        {area === "home" && <div data-smart-home-status={issue ? "issue" : devices ? "online" : "loading"}
+          role="status" className="space-y-2 text-sm text-theme-secondary">
+          <p data-smart-home-status-summary className="flex items-start gap-2">
             {issue ? <WifiOff className="mt-0.5 size-4 shrink-0" aria-hidden /> :
               devices ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-500" aria-hidden /> : null}
             {issue ? copy.issues[issue] : devices ? copy.online : copy.loading}
           </p>
-          {!issue && feedback && <p>{copy[feedback]}</p>}
+          {issue && <Button data-smart-home-retry type="button" variant="outline" className="hidden h-11"
+            disabled={refreshing || Boolean(pending)} onClick={refreshPanel}>{copy.refresh}</Button>}
+          {!issue && feedback && <p data-smart-home-feedback>{copy[feedback]}</p>}
         </div>}
         <div ref={tabListRef} role="tablist" aria-label="Smart Home"
           className="relative flex min-w-0 gap-1 overflow-x-auto border-b border-theme p-1 pb-2 sm:gap-2">

@@ -85,6 +85,52 @@ def test_persists_idempotent_daily_totals_and_keeps_source(receiver):
     assert activity_data(db, "24h", "Europe/Warsaw", now=at)["series"] == []
 
 
+
+def test_short_view_uses_todays_sync_total_and_fresh_source_intervals(receiver):
+    client, db = receiver
+    payload = _envelope(
+        "2026-01-03T19:42:00Z",
+        5,
+        {"date": "2026-01-02", "steps": 9999},
+        {"date": "2026-01-03", "steps": 1295, "distance_meters": 460},
+    )
+    payload["steps"] = [
+        {"uuid": "xiaomi", "source": "com.xiaomi.wearable", "count": 10,
+         "start_time": "2026-01-03T18:00:00Z", "end_time": "2026-01-03T18:29:59Z"},
+        {"uuid": "phone", "source": "com.android.healthconnect.phone.test", "count": 28,
+         "start_time": "2026-01-03T15:26:00Z", "end_time": "2026-01-03T15:26:36Z"},
+    ]
+    assert _post(client, payload).status_code == 204
+    with closing(sqlite3.connect(db)) as connection, connection:
+        connection.execute(
+            """
+            INSERT INTO activity_records
+                (metric, source, external_id, start_at, end_at, value, details)
+            VALUES ('steps', 'mi_fitness', 'manual', ?, ?, 547, '{}')
+            """,
+            ("2026-01-03T07:00:00.000000+00:00", "2026-01-03T07:30:00.000000+00:00"),
+        )
+
+    now = datetime(2026, 1, 3, 20, 47, tzinfo=UTC)
+    result = activity_data(db, "24h", "Europe/Warsaw", now=now)
+    assert result["today_totals"]["steps"] == {
+        "value": 1295, "unit": "steps", "at": "2026-01-03T19:42:00.000000+00:00",
+    }
+    assert result["today_totals"]["distance"]["value"] == 460
+    steps = [series for series in result["series"] if series["metric"] == "steps"]
+    assert {series["source"]: series["latest"]["value"] for series in steps} == {
+        "android": 28,
+        "mi_fitness": 10,
+    }
+    assert all(series["synced"] for series in steps)
+    assert result["last_measurement_at"] == "2026-01-03T18:29:59.000000+00:00"
+
+    after_midnight = activity_data(
+        db, "24h", "Europe/Warsaw", now=datetime(2026, 1, 3, 23, 1, tzinfo=UTC)
+    )
+    assert after_midnight["today_totals"] == {}
+    assert after_midnight["series"] == result["series"]
+
 def test_retains_raw_intervals_and_new_health_metrics_without_changing_daily_total(receiver):
     client, db = receiver
     sample = {"uuid": "sample", "source": "com.xiaomi.wearable", "time": "2026-01-03T08:00:00Z"}

@@ -25,6 +25,7 @@ _UNITS = {
 }
 _DAY_TOTALS = {"steps", "sleep", "distance", "active_calories", "total_calories"}
 _MONTH_TOTALS = _DAY_TOTALS - {"sleep"}
+_SHORT_SAMPLE_METRICS = {f"{metric}_sample": metric for metric in sorted(_MONTH_TOTALS)}
 _PERIOD_DAYS = {"today": 1, "7d": 7, "30d": 30, "90d": 90}
 _SCHEMA_VERSION = 3
 _MAX_SLEEP_SESSIONS = 14
@@ -47,6 +48,17 @@ class ActivityRecord:
     value: float | None
     day: str | None = None
     details: dict[str, Any] = field(default_factory=dict)
+
+
+def health_sample_source(package: Any) -> str | None:
+    if package == _MI_FITNESS_PACKAGE:
+        return "mi_fitness"
+    if isinstance(package, str) and (
+        package in {"android", "com.android.healthconnect.controller"}
+        or package.startswith("com.android.healthconnect.phone.")
+    ):
+        return "android"
+    return None
 
 
 def activity_timezone_name() -> str:
@@ -364,36 +376,51 @@ def _row_bucket_key(row: sqlite3.Row, metric: str, window: _Window) -> date | da
 
 def _buckets(
     rows: Iterable[sqlite3.Row], window: _Window
-) -> tuple[dict[tuple[str, str], dict[date | datetime, _Bucket]], dict[str, set[str | None]]]:
+) -> tuple[
+    dict[tuple[str, str], dict[date | datetime, _Bucket]],
+    dict[str, set[str | None]],
+    set[tuple[str, str]],
+]:
     groups: dict[tuple[str, str], dict[date | datetime, _Bucket]] = defaultdict(dict)
+    synced_samples: dict[tuple[str, str], dict[date | datetime, _Bucket]] = defaultdict(dict)
     health_origins: dict[str, set[str | None]] = defaultdict(set)
     from_at = _utc_iso(window.start) if window.start else ""
-    step_end: dict[str, str] = {}
+    step_end: dict[tuple[str, bool], str] = {}
     for row in rows:
-        metric, source, value = row["metric"], row["source"], row["value"]
+        raw_metric, source, value = row["metric"], row["source"], row["value"]
+        is_synced_sample = window.short and raw_metric in _SHORT_SAMPLE_METRICS
+        metric = _SHORT_SAMPLE_METRICS.get(raw_metric, raw_metric)
         if value is None or metric not in _UNITS:
             continue
+        details = json.loads(row["details"])
+        origin = details.get("origin")
+        if is_synced_sample:
+            source = health_sample_source(origin) or source
         if row["day"] is None:
             start, end = row["start_at"], row["end_at"]
             if start < from_at and metric != "sleep":
                 # A total for an interval cannot be divided accurately at the window boundary.
                 continue
             if metric == "steps" and end is not None:
-                if start < step_end.get(source, ""):
+                step_key = (source, is_synced_sample)
+                if start < step_end.get(step_key, ""):
                     continue
-                step_end[source] = end
+                step_end[step_key] = end
         key = _row_bucket_key(row, metric, window)
-        details = json.loads(row["details"])
         if source == "health_connect":
-            health_origins[metric].add(details.get("origin"))
+            health_origins[metric].add(origin)
         partial = details.get("partial", row["day"] is None)
-        bucket = groups[metric, source].setdefault(key, _Bucket())
+        target = synced_samples if is_synced_sample else groups
+        bucket = target[metric, source].setdefault(key, _Bucket())
         bucket.add(value, details.get("low"), details.get("high"), details.get("count", 1), partial)
         if not window.short:
             bucket.coverage_days = 1
+    # Prefer the phone's synced intervals to a manual import of the same source.
+    # Both deliveries can contain copies of the same Health Connect records.
+    groups.update(synced_samples)
     if not window.short:
         _mark_partial_days(groups, window.today)
-    return groups, health_origins
+    return groups, health_origins, set(synced_samples)
 
 
 def _mark_partial_days(groups: dict, today: date) -> None:
@@ -473,14 +500,17 @@ def _read_buckets(connection: sqlite3.Connection, window: _Window) -> Iterable[s
     metrics = tuple(_UNITS)
     placeholders = ",".join("?" for _ in metrics)
     if window.short:
+        sample_metrics = tuple(_SHORT_SAMPLE_METRICS)
+        samples = ",".join("?" for _ in sample_metrics)
         return connection.execute(
             f"""
             SELECT * FROM activity_records
-            WHERE metric IN ({placeholders}) AND day IS NULL AND COALESCE(end_at, start_at) >= ?
-                AND COALESCE(end_at, start_at) <= ?
+            WHERE day IS NULL AND COALESCE(end_at, start_at) BETWEEN ? AND ?
+                AND (metric IN ({placeholders})
+                     OR (source = 'health_connect' AND metric IN ({samples})))
             ORDER BY start_at, external_id
             """,
-            (*metrics, start, end),
+            (start, end, *metrics, *sample_metrics),
         )
     return connection.execute(
         f"""
@@ -494,6 +524,33 @@ def _read_buckets(connection: sqlite3.Connection, window: _Window) -> Iterable[s
         """,
         (*metrics, window.report_start(), window.today.isoformat(), *metrics, start, end),
     )
+
+
+def _read_today_totals(
+    connection: sqlite3.Connection, window: _Window
+) -> dict[str, dict[str, Any]]:
+    metrics = tuple(_SHORT_SAMPLE_METRICS.values())
+    placeholders = ",".join("?" for _ in metrics)
+    rows = connection.execute(
+        f"""
+        SELECT metric, value, source_updated FROM activity_records
+        WHERE source = 'health_connect' AND day = ? AND metric IN ({placeholders})
+            AND value IS NOT NULL
+        """,
+        (window.today.isoformat(), *metrics),
+    )
+    return {
+        metric: {
+            "value": value,
+            "unit": _UNITS[metric],
+            "at": _revision_time(revision) if revision is not None else None,
+        }
+        for metric, value, revision in rows
+    }
+
+
+def _revision_time(revision: int) -> str:
+    return _utc_iso(datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=revision))
 
 
 def _read_details(
@@ -567,6 +624,8 @@ def activity_data(
         "sleep_sessions": [],
         "workouts": [],
     }
+    if window.short:
+        data["today_totals"] = {}
     if not path.is_file():
         return data
     with closing(_database_connection(path)) as connection:
@@ -576,14 +635,21 @@ def activity_data(
             return data
         if version not in (1, 2, _SCHEMA_VERSION):
             raise ValueError(f"Unsupported activity database version: {version}")
-        measured_metrics = (*_UNITS, "workout")
+        measured_metrics = (*_UNITS, *_SHORT_SAMPLE_METRICS, "workout")
         placeholders = ",".join("?" for _ in measured_metrics)
+        sample_placeholders = ",".join("?" for _ in _SHORT_SAMPLE_METRICS)
         latest = connection.execute(
-            "SELECT MAX(COALESCE(end_at, start_at)) FROM activity_records "
-            f"WHERE metric IN ({placeholders}) AND day IS NULL AND COALESCE(end_at, start_at) <= ?",
-            (*measured_metrics, _utc_iso(window.now)),
+            f"""
+            SELECT MAX(COALESCE(end_at, start_at)) FROM activity_records
+            WHERE metric IN ({placeholders}) AND day IS NULL AND COALESCE(end_at, start_at) <= ?
+                AND (metric NOT IN ({sample_placeholders})
+                     OR json_extract(details, '$.partial') = 0)
+            """,
+            (*measured_metrics, _utc_iso(window.now), *_SHORT_SAMPLE_METRICS),
         ).fetchone()[0]
-        groups, health_origins = _buckets(_read_buckets(connection, window), window)
+        groups, health_origins, synced_samples = _buckets(_read_buckets(connection, window), window)
+        if window.short:
+            data["today_totals"] = _read_today_totals(connection, window)
         data["last_measurement_at"] = latest
         data["last_imported_at"] = connection.execute(
             "SELECT MAX(imported_at) FROM activity_records WHERE source != 'health_connect'"
@@ -598,9 +664,7 @@ def activity_data(
             if last_deletion is not None:
                 last_sync = max(last_sync or last_deletion, last_deletion)
         if last_sync is not None:
-            data["last_synced_at"] = _utc_iso(
-                datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=last_sync)
-            )
+            data["last_synced_at"] = _revision_time(last_sync)
         for (metric, source), buckets in sorted(groups.items()):
             points = _series_points(metric, buckets, window)
             latest_point = next(point for point in reversed(points) if point["value"] is not None)
@@ -608,6 +672,7 @@ def activity_data(
                 {
                     "metric": metric,
                     "source": source,
+                    **({"synced": True} if (metric, source) in synced_samples else {}),
                     **_reported_writer(source, health_origins.get(metric, set())),
                     "unit": _UNITS[metric],
                     "points": points,

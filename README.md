@@ -227,8 +227,11 @@ dystansu używa pełnych metrów. Gdy dostępne są
 archiwum i Health Connect, podsumowanie **Wszystkie** wybiera po jednej
 wartości na dzień i używa Health Connect tam, gdzie źródła się pokrywają.
 Brakujące dni nie wchodzą do średniej. Bieżące wartości z niepełnej doby
-są oznaczone. W **24 h** karta z bieżącymi danymi pokazuje ostatnią dostępną
-wartość. Dla kroków z próbki może to być suma z pojedynczej godziny.
+są oznaczone. W **24 h** kafle kroków, dystansu i kalorii pokazują sumę od
+północy z Health Connect, z etykietą **Dzisiaj**. Wykres nadal obejmuje
+próbki z ostatnich 24 godzin i osobno pokazuje źródła. Gdy Health Connect
+nie dostarczył sumy za bieżący dzień, kafel oznacza odczyt z ostatniej
+godziny z danymi. Tętno, SpO₂ i inne pomiary nadal pokazują ostatni odczyt.
 
 Widoczna zakładka odświeża się co 30 sekund i po powrocie do panelu. Nagłówek
 pokazuje osobno ostatni pomiar w bazie, ostatnią dostawę z telefonu i ostatni

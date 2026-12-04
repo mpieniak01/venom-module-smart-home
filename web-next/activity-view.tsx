@@ -8,9 +8,9 @@ import { useTheme } from "@/lib/theme";
 
 import { ActivityChart, SleepTimeline } from "./activity-charts";
 import {
-  activityCopy, activityPeriods, activitySourceColors, activitySourceFilters, activitySourceLabel,
+  activityCopy, activityPeriods, activitySourceColors, activitySourceFilters, activitySourceLabel, activityTotalMetrics,
   activityMetrics, defaultMetrics, formatValue, selectActivityPeriodSeries, summarizeActivity, type ActivityCopy, type ActivityData, type ActivityMetric,
-  type ActivityPeriod, type ActivitySeries, type ActivitySource, type ActivitySourceFilter, type SleepSession,
+  type ActivityPeriod, type ActivitySeries, type ActivitySource, type ActivitySourceFilter, type ActivityTotal, type SleepSession,
 } from "./activity-data";
 import { api } from "./devices";
 
@@ -104,7 +104,7 @@ function ActivityTable({ series, period, timezone, copy, language, label }: {
   );
 }
 
-function MetricCard({ metric, series, sessions, period, timezone, copy, language, loading }: {
+function MetricCard({ metric, series, sessions, period, timezone, copy, language, loading, todayTotal }: {
   metric: ActivityMetric;
   series: ActivitySeries[];
   sessions: SleepSession[];
@@ -113,6 +113,7 @@ function MetricCard({ metric, series, sessions, period, timezone, copy, language
   copy: ActivityCopy;
   language: string;
   loading: boolean;
+  todayTotal?: ActivityTotal;
 }) {
   const { icon: Icon, mark, accent } = cardAppearance[metric];
   const { theme } = useTheme();
@@ -130,8 +131,9 @@ function MetricCard({ metric, series, sessions, period, timezone, copy, language
   const periodSelection = selectActivityPeriodSeries(series, period);
   const summarySeries = periodSelection?.series ?? leading;
   const summary = summarySeries ? summarizeActivity(summarySeries, period, timezone) : null;
+  const hourly = period === "24h" && activityTotalMetrics.has(metric);
   const pointLabel = period === "all" ? copy.perMonth : period !== "24h" ? copy.perDay :
-    metric === "steps" ? copy.perHour : copy.raw;
+    hourly ? copy.perHour : copy.raw;
   const hasChart = series.some(item => item.points.some(point => point.value != null));
   return (
     <section className="glass-panel flex min-w-0 flex-col gap-3 rounded-2xl p-4 sm:p-5" aria-label={label}>
@@ -141,7 +143,17 @@ function MetricCard({ metric, series, sessions, period, timezone, copy, language
         </div>
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-theme-primary">{label}</h2>
-          {leading && summarySeries && leading.latest?.value != null ? (
+          {todayTotal ? (
+            <>
+              <p className="text-2xl font-semibold tabular-nums tracking-tight text-theme-primary">
+                {formatValue(todayTotal.value, todayTotal.unit, language)}
+              </p>
+              <p className="text-xs text-theme-secondary">
+                {copy.todayTotal}
+                {todayTotal.at && <> · <time dateTime={todayTotal.at}>{date.format(new Date(todayTotal.at))}</time></>}
+              </p>
+            </>
+          ) : leading && summarySeries && leading.latest?.value != null ? (
             <>
               <p className="text-2xl font-semibold tabular-nums tracking-tight text-theme-primary">
                 {summary
@@ -156,7 +168,8 @@ function MetricCard({ metric, series, sessions, period, timezone, copy, language
                       summarySeries.points.some(point => point.value != null && point.partial) &&
                       <span> · {copy.partial}</span>}</>
                 ) : (
-                  <><time dateTime={leading.latest.at}>{date.format(new Date(leading.latest.at))}</time>
+                  <>{hourly && <span>{copy.lastHour} · </span>}
+                    <time dateTime={leading.latest.at}>{date.format(new Date(leading.latest.at))}</time>
                     {leading.latest.partial && <span> · {copy.partial}</span>}</>
                 )}
               </p>
@@ -274,7 +287,7 @@ export function ActivityView({ language, period, setPeriod, source, setSource, r
     }
     const seriesByMetric = new Map<ActivityMetric, ActivitySeries[]>();
     for (const series of data?.series ?? []) {
-      if (!matches(series)) continue;
+      if (!matches(series) && !(source === "live" && series.synced)) continue;
       const existing = seriesByMetric.get(series.metric);
       if (existing) existing.push(series);
       else seriesByMetric.set(series.metric, [series]);
@@ -290,17 +303,19 @@ export function ActivityView({ language, period, setPeriod, source, setSource, r
   const readTime = new Intl.DateTimeFormat(language, {
     timeZone: timezone, dateStyle: "short", timeStyle: "medium",
   });
+  const todayTotals = period === "24h" && source !== "archive" ? data?.today_totals : undefined;
   const visibleMetrics = activityMetrics.filter(metric =>
-    seriesByMetric.has(metric) || defaultMetrics.some(defaultMetric => defaultMetric === metric &&
+    todayTotals?.[metric] || seriesByMetric.has(metric) || defaultMetrics.some(defaultMetric => defaultMetric === metric &&
       (period !== "24h" || (metric !== "distance" && metric !== "active_calories"))));
   const lastMeasurement = data?.last_measurement_at;
   const lastSync = data?.last_synced_at;
-  const hasData = seriesByMetric.size > 0 || sessions.length > 0 || workouts.length > 0;
+  const hasData = (todayTotals && Object.keys(todayTotals).length > 0) || seriesByMetric.size > 0 || sessions.length > 0 || workouts.length > 0;
   const errorMessage = current?.error === "denied" ? copy.denied : data ? copy.stale : copy.error;
 
   function card(metric: ActivityMetric) {
     return <MetricCard key={metric} metric={metric} series={seriesByMetric.get(metric) ?? []}
-      sessions={sessions} period={period} timezone={timezone} copy={copy} language={language} loading={!ready} />;
+      sessions={sessions} period={period} timezone={timezone} copy={copy} language={language} loading={!ready}
+      todayTotal={todayTotals?.[metric]} />;
   }
 
   return (

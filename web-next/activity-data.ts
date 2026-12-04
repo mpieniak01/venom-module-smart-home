@@ -23,9 +23,12 @@ export type ActivityPoint = {
 export type ActivitySeries = ActivityProvenance & {
   metric: ActivityMetric;
   unit: string;
+  synced?: boolean;
   points: ActivityPoint[];
   latest?: { at: string; value: number | null; partial: boolean } | null;
 };
+
+export type ActivityTotal = { value: number; unit: string; at: string | null };
 
 export type SleepStage = { start: string; end: string; stage: string };
 
@@ -44,6 +47,7 @@ export type ActivityData = {
   last_imported_at?: string | null;
   last_synced_at?: string | null;
   series: ActivitySeries[];
+  today_totals?: Partial<Record<ActivityMetric, ActivityTotal>>;
   sleep_sessions: SleepSession[];
   workouts: (ActivityProvenance & {
     start: string;
@@ -72,6 +76,7 @@ const messages = {
     phases: "Fazy snu", score: "Wynik snu", noStages: "Brak danych o fazach.", workouts: "Treningi",
     periods: { "24h": "24 godziny", "7d": "7 dni", "30d": "30 dni", "90d": "90 dni", all: "Całość" },
     sources: { archive: "Archiwum Mi Fitness", mi_fitness: "Próbka Mi Fitness", android: "Próbka Androida", health_connect: "Health Connect" },
+    todayTotal: "Dzisiaj · Health Connect", lastHour: "Ostatnia godzina z danymi",
     dailySource: "Health Connect · Sumy dobowe", liveMiFitness: "Mi Fitness · przez Health Connect",
     sourceHelp: "Skąd są dane?",
     sourceHelpText: "Health Connect liczy sumy dobowe według priorytetów źródeł. Próbki i archiwum mają własne serie, także gdy obejmują ten sam dzień.",
@@ -97,6 +102,7 @@ const messages = {
     phases: "Sleep stages", score: "Sleep score", noStages: "No sleep stage data.", workouts: "Workouts",
     periods: { "24h": "24 hours", "7d": "7 days", "30d": "30 days", "90d": "90 days", all: "All time" },
     sources: { archive: "Mi Fitness archive", mi_fitness: "Mi Fitness sample", android: "Android sample", health_connect: "Health Connect" },
+    todayTotal: "Today · Health Connect", lastHour: "Last hour with data",
     dailySource: "Health Connect · Daily totals", liveMiFitness: "Mi Fitness · via Health Connect",
     sourceHelp: "Where does the data come from?",
     sourceHelpText: "Health Connect calculates daily totals using source priorities. Samples and archive data have their own series, including on days they overlap.",
@@ -122,6 +128,7 @@ const messages = {
     phases: "Schlafphasen", score: "Schlafbewertung", noStages: "Keine Schlafphasendaten.", workouts: "Trainingseinheiten",
     periods: { "24h": "24 Stunden", "7d": "7 Tage", "30d": "30 Tage", "90d": "90 Tage", all: "Gesamter Zeitraum" },
     sources: { archive: "Mi Fitness-Archiv", mi_fitness: "Mi-Fitness-Stichprobe", android: "Android-Stichprobe", health_connect: "Health Connect" },
+    todayTotal: "Heute · Health Connect", lastHour: "Letzte Stunde mit Daten",
     dailySource: "Health Connect · Tagessummen", liveMiFitness: "Mi Fitness · über Health Connect",
     sourceHelp: "Woher kommen die Daten?",
     sourceHelpText: "Health Connect berechnet Tagessummen nach Quellenpriorität. Stichproben und Archivdaten haben eigene Reihen, auch wenn sie denselben Tag abdecken.",
@@ -140,12 +147,12 @@ export function activityCopy(language: string) {
 
 export type ActivityCopy = ReturnType<typeof activityCopy>;
 
-const dailyTotals = new Set<ActivityMetric>(["steps", "distance", "active_calories", "total_calories"]);
+export const activityTotalMetrics = new Set<ActivityMetric>(["steps", "distance", "active_calories", "total_calories"]);
 
 export function summarizeActivity(series: ActivitySeries, period: ActivityPeriod, timezone: string) {
   if (series.source !== "archive" && (period === "24h" || period === "all")) return null;
 
-  const isTotal = dailyTotals.has(series.metric);
+  const isTotal = activityTotalMetrics.has(series.metric);
   const localDay = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, dateStyle: "short" });
   const intraday = new Map<string, { sum: number; count: number }>();
   let sum = 0;
@@ -188,9 +195,9 @@ export function selectActivityPeriodSeries(series: ActivitySeries[], period: Act
   return { series: { ...live, points: [...archiveOnly, ...livePoints] }, combined: true };
 }
 
-export function activitySourceLabel(item: ActivityProvenance & { metric?: ActivityMetric }, copy: ActivityCopy) {
+export function activitySourceLabel(item: ActivityProvenance & { metric?: ActivityMetric; synced?: boolean }, copy: ActivityCopy) {
   if (item.source === "health_connect") {
-    if (item.metric && dailyTotals.has(item.metric)) return copy.dailySource;
+    if (item.metric && activityTotalMetrics.has(item.metric) && !item.synced) return copy.dailySource;
     if (item.writer === "mi_fitness") return copy.liveMiFitness;
   }
   return copy.sources[item.source];
