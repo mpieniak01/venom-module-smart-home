@@ -8,7 +8,7 @@ from typing import Literal
 from zoneinfo import ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from venom_core.api.transport_access import is_localhost_request
+from venom_core.api.transport_access import is_localhost_request, require_operator_request
 from venom_core.core.module_data_policy import resolve_module_state_path
 
 from ..activity_store import activity_data, activity_timezone_name
@@ -24,11 +24,17 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 def _activity_allowed(request: Request) -> bool:
     enabled = os.getenv("VENOM_SMART_HOME_ACTIVITY_ENABLED", "").strip().lower()
-    if enabled not in {"1", "true", "yes", "on"} or not is_localhost_request(request):
+    if enabled not in {"1", "true", "yes", "on"}:
         return False
 
     hosts = request.headers.getlist("host")
-    if len(hosts) != 1 or not _LOOPBACK_HOST.fullmatch(hosts[0]):
+    if len(hosts) != 1:
+        return False
+    if is_localhost_request(request) and not _LOOPBACK_HOST.fullmatch(hosts[0]):
+        return False
+    try:
+        require_operator_request(request)
+    except HTTPException:
         return False
 
     origin = request.headers.get("origin")

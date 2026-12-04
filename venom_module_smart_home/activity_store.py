@@ -30,6 +30,10 @@ _SCHEMA_VERSION = 3
 _MAX_SLEEP_SESSIONS = 14
 _MAX_WORKOUTS = 50
 _MI_FITNESS_PACKAGE = "com.xiaomi.wearable"
+_HEALTH_SAMPLE_METRICS = {
+    "heart_rate", "skin_temperature_delta", "speed", "power", "steps_cadence",
+    "cycling_pedaling_cadence",
+}
 _Key = TypeVar("_Key", date, datetime)
 
 
@@ -151,7 +155,7 @@ def record_health_deletions(
             """,
             (metric, identifier, revision, sequence, generation),
         )
-        # Heart rate samples use the original record identifier followed by "#<time>".
+        # Sample identifiers can include a timestamp suffix on the original record ID.
         connection.execute(
             """
             DELETE FROM activity_records
@@ -186,7 +190,7 @@ def live_records(
         if record.day is None:
             parent = (
                 record.external_id.split("#", 1)[0]
-                if record.metric == "heart_rate"
+                if record.metric in _HEALTH_SAMPLE_METRICS
                 else record.external_id
             )
             deleted = connection.execute(
@@ -466,27 +470,29 @@ def _series_points(
 def _read_buckets(connection: sqlite3.Connection, window: _Window) -> Iterable[sqlite3.Row]:
     end = _utc_iso(window.now)
     start = _utc_iso(window.start) if window.start else ""
+    metrics = tuple(_UNITS)
+    placeholders = ",".join("?" for _ in metrics)
     if window.short:
         return connection.execute(
-            """
+            f"""
             SELECT * FROM activity_records
-            WHERE day IS NULL AND COALESCE(end_at, start_at) >= ?
+            WHERE metric IN ({placeholders}) AND day IS NULL AND COALESCE(end_at, start_at) >= ?
                 AND COALESCE(end_at, start_at) <= ?
             ORDER BY start_at, external_id
             """,
-            (start, end),
+            (*metrics, start, end),
         )
     return connection.execute(
-        """
+        f"""
         SELECT * FROM activity_records
-        WHERE day BETWEEN ? AND ?
+        WHERE metric IN ({placeholders}) AND day BETWEEN ? AND ?
         UNION ALL
         SELECT * FROM activity_records
-        WHERE day IS NULL AND source != 'archive' AND COALESCE(end_at, start_at) >= ?
-            AND COALESCE(end_at, start_at) <= ?
+        WHERE metric IN ({placeholders}) AND day IS NULL AND source != 'archive'
+            AND COALESCE(end_at, start_at) >= ? AND COALESCE(end_at, start_at) <= ?
         ORDER BY start_at, external_id
         """,
-        (window.report_start(), window.today.isoformat(), start, end),
+        (*metrics, window.report_start(), window.today.isoformat(), *metrics, start, end),
     )
 
 
@@ -570,10 +576,12 @@ def activity_data(
             return data
         if version not in (1, 2, _SCHEMA_VERSION):
             raise ValueError(f"Unsupported activity database version: {version}")
+        measured_metrics = (*_UNITS, "workout")
+        placeholders = ",".join("?" for _ in measured_metrics)
         latest = connection.execute(
             "SELECT MAX(COALESCE(end_at, start_at)) FROM activity_records "
-            "WHERE day IS NULL AND COALESCE(end_at, start_at) <= ?",
-            (_utc_iso(window.now),),
+            f"WHERE metric IN ({placeholders}) AND day IS NULL AND COALESCE(end_at, start_at) <= ?",
+            (*measured_metrics, _utc_iso(window.now)),
         ).fetchone()[0]
         groups, health_origins = _buckets(_read_buckets(connection, window), window)
         data["last_measurement_at"] = latest

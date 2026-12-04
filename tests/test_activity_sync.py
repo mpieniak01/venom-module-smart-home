@@ -85,6 +85,71 @@ def test_persists_idempotent_daily_totals_and_keeps_source(receiver):
     assert activity_data(db, "24h", "Europe/Warsaw", now=at)["series"] == []
 
 
+def test_retains_raw_intervals_and_new_health_metrics_without_changing_daily_total(receiver):
+    client, db = receiver
+    sample = {"uuid": "sample", "source": "com.xiaomi.wearable", "time": "2026-01-03T08:00:00Z"}
+    payload = _envelope("2026-01-03T11:00:00Z", 5, {"date": "2026-01-03", "steps": 30})
+    payload.update({
+        "steps": [{"uuid": "interval", "source": sample["source"], "count": 60,
+                   "start_time": sample["time"], "end_time": "2026-01-03T08:01:00Z"}],
+        "skin_temperature": [{**sample, "delta_celsius": -0.5, "baseline_celsius": 32}],
+        "blood_pressure": [{**sample, "systolic": 119, "diastolic": 79}],
+        "resting_heart_rate": [{**sample, "bpm": 53}],
+    })
+    assert _post(client, payload).status_code == 204
+    assert _post(client, payload).status_code == 204
+    with closing(sqlite3.connect(db)) as connection:
+        records = {metric: (value, json.loads(details)) for metric, value, details
+                   in connection.execute("SELECT metric, value, details FROM activity_records")}
+    assert set(records) == {
+        "steps", "steps_sample", "skin_temperature_delta", "blood_pressure", "resting_heart_rate",
+    }
+    assert records["steps_sample"][0] == 60
+    assert records["steps_sample"][1]["origin"] == sample["source"]
+    assert records["skin_temperature_delta"][0] == -0.5
+    assert records["skin_temperature_delta"][1]["baseline_celsius"] == 32
+    assert records["blood_pressure"][1]["diastolic"] == 79
+    at = datetime(2026, 1, 3, 12, tzinfo=UTC)
+    result = activity_data(db, "7d", "Europe/Warsaw", now=at)
+    assert {series["metric"]: series["latest"]["value"] for series in result["series"]} == {
+        "steps": 30, "resting_heart_rate": 53,
+    }
+    later = _envelope("2026-01-03T12:00:00Z", 6)
+    later["deleted_records"] = [{"type": "steps", "uuid": "interval"}]
+    assert _post(client, later).status_code == 204
+    assert _post(client, payload).status_code == 204
+    with closing(sqlite3.connect(db)) as connection:
+        assert connection.execute(
+            "SELECT metric, value FROM activity_records WHERE metric LIKE 'steps%'"
+        ).fetchall() == [("steps", 30)]
+
+
+def test_keeps_open_phone_intervals_without_blocking_complete_records(receiver):
+    client, db = receiver
+    payload = _envelope("2026-01-03T11:00:00Z", 6, {"date": "2026-01-03", "steps": 30})
+    payload["steps"] = [{
+        "uuid": "phone-interval", "count": 30,
+        "start_time": "2026-01-03T09:00:00Z", "end_time": "2026-01-03T12:30:00Z",
+    }]
+    assert _post(client, payload).status_code == 204
+    with closing(sqlite3.connect(db)) as connection:
+        assert connection.execute(
+            "SELECT end_at, json_extract(details, '$.partial') FROM activity_records "
+            "WHERE metric = 'steps_sample'"
+        ).fetchone() == ("2026-01-03T12:30:00.000000+00:00", 1)
+    at = datetime(2026, 1, 3, 14, tzinfo=UTC)
+    result = activity_data(db, "7d", "Europe/Warsaw", now=at)
+    assert result["series"][0]["latest"]["value"] == 30
+    assert result["last_measurement_at"] is None
+
+
+def test_invalid_research_group_is_rejected(receiver):
+    client, _ = receiver
+    payload = _envelope("2026-01-03T11:00:00Z", 5)
+    payload["body_temperature"] = None
+    assert _post(client, payload).status_code == 422
+
+
 def test_reorders_snapshots_by_sequence_without_losing_backfill(receiver):
     client, db = receiver
     for at, sequence, days in [
@@ -393,6 +458,33 @@ def test_deletions_handle_sample_groups_delayed_messages_and_restoration(receive
     assert _post(client, revived).status_code == 204
     assert _post(client, {**deletion, "timestamp": "2026-01-03T12:00:00Z"}).status_code == 204
     assert activity_data(db, "24h", "Europe/Warsaw", now=now)["series"][0]["latest"]["value"] == 72
+
+
+@pytest.mark.parametrize(("wire_type", "field", "stored_metric"), [
+    ("skin_temperature", "delta_celsius", "skin_temperature_delta"),
+    ("speed", "meters_per_second", "speed"),
+    ("power", "watts", "power"),
+    ("steps_cadence", "steps_per_minute", "steps_cadence"),
+    ("cycling_pedaling_cadence", "rpm", "cycling_pedaling_cadence"),
+])
+def test_parent_deletion_prevents_sample_replay(receiver, wire_type, field, stored_metric):
+    client, db = receiver
+    sample = {"uuid": "parent#12", "time": "2026-01-03T08:00:00Z", field: 10}
+    first = _envelope("2026-01-03T10:00:00Z", 4) | {wire_type: [sample]}
+    deletion = _envelope("2026-01-03T10:10:00Z", 5) | {
+        "deleted_records": [{"type": wire_type, "uuid": "parent"}],
+    }
+    assert _post(client, first).status_code == 204
+    assert _post(client, deletion).status_code == 204
+    assert _post(client, first).status_code == 204
+    with closing(sqlite3.connect(db)) as connection:
+        assert connection.execute("SELECT metric FROM activity_records").fetchall() == []
+    revived = _envelope("2026-01-03T10:20:00Z", 6) | {wire_type: [{**sample, field: 12}]}
+    assert _post(client, revived).status_code == 204
+    with closing(sqlite3.connect(db)) as connection:
+        assert connection.execute("SELECT metric, value FROM activity_records").fetchall() == [
+            (stored_metric, 12),
+        ]
 
 
 def test_new_install_can_sync_with_a_reset_counter(receiver, monkeypatch):

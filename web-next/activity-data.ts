@@ -1,11 +1,13 @@
 export const activityPeriods = ["24h", "7d", "30d", "90d", "all"] as const;
 export type ActivityPeriod = (typeof activityPeriods)[number];
 export type ActivitySource = "archive" | "mi_fitness" | "android" | "health_connect";
+export const activitySourceFilters = ["live", "all", "archive"] as const;
+export type ActivitySourceFilter = (typeof activitySourceFilters)[number];
 type ActivityProvenance = { source: ActivitySource; writer?: "mi_fitness" };
 
-export const mainMetrics = ["steps", "distance", "sleep", "heart_rate", "spo2", "active_calories"] as const;
-export const extraMetrics = ["total_calories", "stress", "resting_heart_rate"] as const;
-export type ActivityMetric = (typeof mainMetrics)[number] | (typeof extraMetrics)[number];
+export const defaultMetrics = ["steps", "distance", "sleep", "heart_rate", "spo2", "active_calories"] as const;
+export const activityMetrics = [...defaultMetrics, "total_calories", "stress", "resting_heart_rate"] as const;
+export type ActivityMetric = (typeof activityMetrics)[number];
 
 export type ActivityPoint = {
   at: string;
@@ -58,11 +60,15 @@ const messages = {
   pl: {
     tab: "Aktywność użytkownika", shortTab: "Aktywność", range: "Zakres aktywności", loading: "Wczytywanie danych…",
     error: "Nie udało się odczytać danych aktywności.", retry: "Spróbuj ponownie",
-    empty: "Brak danych w wybranym zakresie.", noLive: "Dane archiwalne", latest: "Ostatni pomiar", imported: "Ostatni import", synced: "Ostatnia synchronizacja z telefonu",
+    empty: "Brak danych dla wybranego okresu i źródła.", latest: "Ostatni pomiar w bazie",
+    synced: "Ostatnia synchronizacja z telefonu", lastRead: "Ostatni odczyt panelu", noSync: "Brak dostawy", imported: "Ostatni import",
+    stale: "Błąd odświeżania. Wyświetlam dane z ostatniego udanego odczytu.",
+    denied: "Ten adres panelu nie ma dostępu do danych aktywności.",
+    filterSource: "Źródło aktywności", sourceFilters: { live: "Bieżące", all: "Wszystkie", archive: "Archiwum" },
     details: "Pokaż dane", time: "Czas", source: "Źródło", value: "Wartość", noValue: "Brak pomiaru",
-    partial: "Niepełny okres", coverage: "Dni z danymi", daySamples: "Liczba próbek",
+    partial: "Niepełny okres", coverage: "Dni z danymi", combinedSources: "Archiwum i dane bieżące", periodTotal: "Suma okresu", periodAverage: "Średnia okresu", daySamples: "Liczba próbek",
     perMonth: "Według miesięcy", perDay: "Według dni", raw: "Odczyty", perHour: "Według godzin",
-    lastSession: "Przebieg sesji snu", sleepNight: "Sesja snu", workoutName: "Aktywność", extraDetails: "Dodatkowe pomiary",
+    lastSession: "Przebieg sesji snu", sleepNight: "Sesja snu", workoutName: "Aktywność",
     phases: "Fazy snu", score: "Wynik snu", noStages: "Brak danych o fazach.", workouts: "Treningi",
     periods: { "24h": "24 godziny", "7d": "7 dni", "30d": "30 dni", "90d": "90 dni", all: "Całość" },
     sources: { archive: "Archiwum Mi Fitness", mi_fitness: "Próbka Mi Fitness", android: "Próbka Androida", health_connect: "Health Connect" },
@@ -79,11 +85,15 @@ const messages = {
   en: {
     tab: "User activity", shortTab: "Activity", range: "Activity range", loading: "Loading activity…",
     error: "Activity data could not be loaded.", retry: "Try again",
-    empty: "No data in the selected range.", noLive: "Archive data", latest: "Latest measurement", imported: "Latest import", synced: "Last sync from phone",
+    empty: "No data for the selected range and source.", latest: "Latest stored measurement",
+    synced: "Last sync from phone", lastRead: "Last successful panel read", noSync: "No delivery yet", imported: "Latest import",
+    stale: "Refresh failed. Showing data from the last successful read.",
+    denied: "This panel address cannot access activity data.",
+    filterSource: "Activity source", sourceFilters: { live: "Live", all: "All sources", archive: "Archive" },
     details: "Show data", time: "Time", source: "Source", value: "Value", noValue: "No measurement",
-    partial: "Partial period", coverage: "Days with data", daySamples: "Sample count",
+    partial: "Partial period", coverage: "Days with data", combinedSources: "Archive and live data", periodTotal: "Period total", periodAverage: "Period average", daySamples: "Sample count",
     perMonth: "By month", perDay: "By day", raw: "Readings", perHour: "By hour",
-    lastSession: "Sleep session timeline", sleepNight: "Sleep session", workoutName: "Activity", extraDetails: "Additional measurements",
+    lastSession: "Sleep session timeline", sleepNight: "Sleep session", workoutName: "Activity",
     phases: "Sleep stages", score: "Sleep score", noStages: "No sleep stage data.", workouts: "Workouts",
     periods: { "24h": "24 hours", "7d": "7 days", "30d": "30 days", "90d": "90 days", all: "All time" },
     sources: { archive: "Mi Fitness archive", mi_fitness: "Mi Fitness sample", android: "Android sample", health_connect: "Health Connect" },
@@ -100,11 +110,15 @@ const messages = {
   de: {
     tab: "Nutzeraktivität", shortTab: "Aktivität", range: "Zeitraum", loading: "Aktivitätsdaten werden geladen…",
     error: "Aktivitätsdaten konnten nicht geladen werden.", retry: "Erneut versuchen",
-    empty: "Keine Daten im gewählten Zeitraum.", noLive: "Archivdaten", latest: "Letzte Messung", imported: "Letzter Import", synced: "Letzte Synchronisierung vom Handy",
+    empty: "Keine Daten für den gewählten Zeitraum und die Quelle.", latest: "Letzte gespeicherte Messung",
+    synced: "Letzte Synchronisierung vom Handy", lastRead: "Letzter erfolgreicher Abruf", noSync: "Noch keine Übertragung", imported: "Letzter Import",
+    stale: "Aktualisierung fehlgeschlagen. Die Daten stammen vom letzten erfolgreichen Abruf.",
+    denied: "Diese Panel-Adresse hat keinen Zugriff auf die Aktivitätsdaten.",
+    filterSource: "Aktivitätsquelle", sourceFilters: { live: "Aktuell", all: "Alle Quellen", archive: "Archiv" },
     details: "Daten anzeigen", time: "Zeit", source: "Quelle", value: "Wert", noValue: "Keine Messung",
-    partial: "Unvollständiger Zeitraum", coverage: "Tage mit Daten", daySamples: "Anzahl der Messungen",
+    partial: "Unvollständiger Zeitraum", coverage: "Tage mit Daten", combinedSources: "Archiv und aktuelle Daten", periodTotal: "Summe im Zeitraum", periodAverage: "Durchschnitt im Zeitraum", daySamples: "Anzahl der Messungen",
     perMonth: "Nach Monat", perDay: "Nach Tag", raw: "Messwerte", perHour: "Nach Stunde",
-    lastSession: "Verlauf der Schlafsitzung", sleepNight: "Schlafsitzung", workoutName: "Aktivität", extraDetails: "Weitere Messwerte",
+    lastSession: "Verlauf der Schlafsitzung", sleepNight: "Schlafsitzung", workoutName: "Aktivität",
     phases: "Schlafphasen", score: "Schlafbewertung", noStages: "Keine Schlafphasendaten.", workouts: "Trainingseinheiten",
     periods: { "24h": "24 Stunden", "7d": "7 Tage", "30d": "30 Tage", "90d": "90 Tage", all: "Gesamter Zeitraum" },
     sources: { archive: "Mi Fitness-Archiv", mi_fitness: "Mi-Fitness-Stichprobe", android: "Android-Stichprobe", health_connect: "Health Connect" },
@@ -128,6 +142,52 @@ export type ActivityCopy = ReturnType<typeof activityCopy>;
 
 const dailyTotals = new Set<ActivityMetric>(["steps", "distance", "active_calories", "total_calories"]);
 
+export function summarizeActivity(series: ActivitySeries, period: ActivityPeriod, timezone: string) {
+  if (series.source !== "archive" && (period === "24h" || period === "all")) return null;
+
+  const isTotal = dailyTotals.has(series.metric);
+  const localDay = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, dateStyle: "short" });
+  const intraday = new Map<string, { sum: number; count: number }>();
+  let sum = 0;
+  let days = 0;
+  for (const point of series.points) {
+    if (point.value == null) continue;
+    if (point.day == null) {
+      const day = localDay.format(new Date(point.at));
+      const bucket = intraday.get(day) ?? { sum: 0, count: 0 };
+      bucket.sum += point.value;
+      bucket.count += 1;
+      intraday.set(day, bucket);
+      continue;
+    }
+    const covered = point.coverage_days ?? 1;
+    days += covered;
+    // Monthly points of averaged metrics are means of the days present in that month.
+    sum += isTotal ? point.value : point.value * covered;
+  }
+  for (const bucket of intraday.values()) {
+    sum += isTotal || series.metric === "sleep" ? bucket.sum : bucket.sum / bucket.count;
+  }
+  days += intraday.size;
+  return days ? { sum, average: sum / days, days } : null;
+}
+
+export function selectActivityPeriodSeries(series: ActivitySeries[], period: ActivityPeriod) {
+  if (period === "24h" || period === "all") return null;
+  const archive = series.find(item => item.source === "archive");
+  const live = series.find(item => item.source === "health_connect");
+  if (!live) return archive ? { series: archive, combined: false } : null;
+  if (!archive) return { series: live, combined: false };
+
+  const livePoints = live.points.filter(point => point.day != null && point.value != null);
+  const liveDays = new Set(livePoints.map(point => point.day));
+  const archiveOnly = archive.points.filter(point =>
+    point.day != null && point.value != null && !liveDays.has(point.day));
+  if (!livePoints.length) return { series: archive, combined: false };
+  if (!archiveOnly.length) return { series: live, combined: false };
+  return { series: { ...live, points: [...archiveOnly, ...livePoints] }, combined: true };
+}
+
 export function activitySourceLabel(item: ActivityProvenance & { metric?: ActivityMetric }, copy: ActivityCopy) {
   if (item.source === "health_connect") {
     if (item.metric && dailyTotals.has(item.metric)) return copy.dailySource;
@@ -136,15 +196,15 @@ export function activitySourceLabel(item: ActivityProvenance & { metric?: Activi
   return copy.sources[item.source];
 }
 
-export function formatValue(value: number, unit: string, language: string) {
-  const number = new Intl.NumberFormat(language, { maximumFractionDigits: unit === "steps" ? 0 : 1 });
+export function formatValue(value: number, unit: string, language: string, wholeUnits = false) {
+  const number = new Intl.NumberFormat(language, { maximumFractionDigits: wholeUnits || unit === "steps" ? 0 : 1 });
   if (unit === "min" && value >= 60) {
     const minutes = Math.round(value);
     const hoursText = new Intl.NumberFormat(language, { style: "unit", unit: "hour" }).format(Math.floor(minutes / 60));
     const minutesText = new Intl.NumberFormat(language, { style: "unit", unit: "minute" }).format(minutes % 60);
     return minutes % 60 > 0 ? hoursText + " " + minutesText : hoursText;
   }
-  if (unit === "m" && value >= 1000) return number.format(value / 1000) + " km";
+  if (unit === "m" && value >= 1000 && !wholeUnits) return number.format(value / 1000) + " km";
   const suffix = unit === "score" || unit === "steps" ? "" : unit;
   return suffix ? number.format(value) + " " + suffix : number.format(value);
 }

@@ -69,6 +69,7 @@ def test_archive_maps_daily_reports_raw_samples_and_workouts(tmp_path):
                     "bedtime": start,
                     "wake_up_time": end,
                     "duration": 120,
+                    "breath_quality": 96,
                     "items": [
                         {"start_time": start - 60, "end_time": boundary, "state": 2},
                         {"start_time": boundary, "end_time": end, "state": 3},
@@ -78,7 +79,9 @@ def test_archive_maps_daily_reports_raw_samples_and_workouts(tmp_path):
             _archive_row("sleep", {"bedtime": start, "wake_up_time": end, "duration": 120}),
         ],
     )
-    _csv(workouts, [_archive_row("outdoor_walking", {"start_time": start, "end_time": end})])
+    _csv(workouts, [_archive_row("outdoor_walking", {
+        "start_time": start, "end_time": end, "distance": 1300, "calories": 100, "avg_cadence": 80,
+    })])
     stats = importer.ImportStats()
     records = list(importer._archive_records(tmp_path, stats))
     reports = {item.metric: item for item in records if item.day}
@@ -97,9 +100,16 @@ def test_archive_maps_daily_reports_raw_samples_and_workouts(tmp_path):
     workout, = [item for item in records if item.metric == "workout"]
     assert workout.value == 120
     assert workout.details["label"] == "outdoor_walking"
+    assert workout.details["avg_cadence"] == 80
+    assert workout.details["meters"] == 1300
+    assert workout.details["kcal"] == 100
+    assert sessions[0].details["breath_quality"] == 96
+    step_sample, = [item for item in records if item.metric == "steps_sample"]
+    assert step_sample.value == 140
+    assert step_sample.details["source_ref"] != "synthetic-device"
     assert stats.input_rows == 15
-    assert stats.normalized_records == 14
-    assert stats.skipped_rows == 2
+    assert stats.normalized_records == 15
+    assert stats.skipped_rows == 1
     assert stats.invalid_rows == 1
     assert stats.file_count == 3
 

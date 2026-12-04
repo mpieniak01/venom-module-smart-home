@@ -34,6 +34,42 @@ _ARCHIVE_POINT_FIELDS = {
     "resting_heart_rate": "bpm",
     "spo2": "spo2",
 }
+# Keep overlapping interval/sample data apart from the panel's canonical series.
+_ARCHIVE_RESEARCH_FIELDS = {
+    "steps": {
+        "steps_sample": "steps",
+        "distance_sample": "distance",
+        "step_calories_sample": "calories",
+    },
+    "calories": {"active_calories_sample": "calories"},
+    "stress": {"stress_sample": "stress"},
+    "single_heart_rate": {"manual_heart_rate": "bpm"},
+    "single_spo2": {"manual_spo2": "spo2"},
+    "single_stress": {"manual_stress": "stress"},
+    "single_temperature": {"skin_temperature": "body_temperature"},
+    "training_load": {"training_load": "current_day_train_load"},
+    "weight": {"weight": "weight"},
+}
+_ARCHIVE_RESEARCH_DETAILS = {
+    "training_load": ("current_train_load_level", "wtl_sum"),
+    "weight": (
+        "basal_metabolism", "bmi", "body_fat_rate", "bone_mass", "bone_rate", "fat_mass",
+        "moisture_rate", "muscle_mass", "protein_mass", "protein_rate",
+    ),
+}
+_SLEEP_DETAILS = (
+    "avg_hr", "min_hr", "max_hr", "avg_spo2", "min_spo2", "max_spo2", "breath_quality",
+    "awake_count", "sleep_awake_duration", "sleep_deep_duration", "sleep_light_duration",
+    "sleep_rem_duration",
+)
+_WORKOUT_DETAILS = (
+    "avg_cadence", "max_cadence", "avg_pace", "min_pace", "max_pace", "avg_speed", "max_speed",
+    "avg_stride", "avg_height", "min_height", "max_height", "rise_height", "fall_height",
+    "avg_hrm", "min_hrm", "max_hrm", "avg_spo2", "min_spo2", "max_spo2", "steps",
+    "train_effect", "anaerobic_train_effect", "train_load", "recover_time", "vo2_max",
+    "running_ability_index", "valid_duration", "hrm_warm_up_duration", "hrm_fat_burning_duration",
+    "hrm_aerobic_duration", "hrm_anaerobic_duration", "hrm_extreme_duration",
+)
 _HEALTH_FIELDS = {
     "steps": ("steps", "count"),
     "heart_rate": ("heart_rate", "bpm"),
@@ -59,6 +95,8 @@ _DAILY_FIELDS = {
     "spo2": (("spo2", "avg_spo2"),),
     "sleep": (("sleep", "total_duration"),),
     "stress": (("stress", "avg_stress"),),
+    "intensity": (("activity_duration", "duration"),),
+    "valid_stand": (("standing_hours", "count"),),
 }
 _DAILY_BOUNDS = {
     "heart_rate": ("min_hr", "max_hr"),
@@ -232,15 +270,32 @@ def _sleep_stages(
     return stages, sleep_seconds / 60 if sleep_seconds else None
 
 
+def _archive_numbers(data: dict[str, Any], fields: tuple[str, ...]) -> dict[str, float]:
+    return {
+        field: float(value)
+        for field in fields
+        if type(value := data.get(field)) in (int, float) and math.isfinite(value)
+    }
+
+
 def _archive_raw(row: dict[str, str]) -> Iterator[ActivityRecord]:
     metric = row["Key"]
-    if metric not in _ARCHIVE_POINT_FIELDS and metric != "sleep":
+    fields = _ARCHIVE_RESEARCH_FIELDS.get(metric)
+    if fields is None and metric not in _ARCHIVE_POINT_FIELDS and metric != "sleep":
         return
     payload = _mapping(json.loads(row["Value"]))
     at = _epoch(row["Time"])
     identifier = _hashed_id("archive-raw", metric, row.get("Sid"), at.isoformat())
     details = _archive_details(row)
-    if metric == "sleep":
+    if fields is not None:
+        details.update(_archive_numbers(payload, _ARCHIVE_RESEARCH_DETAILS.get(metric, ())))
+        if row.get("Sid"):
+            details["source_ref"] = _hashed_id("archive-source", row["Sid"])
+        for name, field in fields.items():
+            if payload.get(field) is not None:
+                value = _metric_value(name, payload[field])
+                yield ActivityRecord(name, "archive", identifier, at, None, value, details=details)
+    elif metric == "sleep":
         start = _epoch(payload.get("bedtime"))
         end = _epoch(payload.get("wake_up_time"))
         _interval(start, end)
@@ -250,7 +305,7 @@ def _archive_raw(row: dict[str, str]) -> Iterator[ActivityRecord]:
             duration = _numeric(payload.get("duration"))
         else:
             duration = None
-        details.update(stages=stages)
+        details.update(_archive_numbers(payload, _SLEEP_DETAILS), stages=stages)
         if payload.get("is_uncomplete") is True:
             details["partial"] = True
         yield ActivityRecord(metric, "archive", identifier, start, end, duration, details=details)
@@ -266,6 +321,12 @@ def _archive_workout(row: dict[str, str]) -> Iterator[ActivityRecord]:
     category = row["Key"]
     label = category if category in {"outdoor_walking", "free_training"} else "other"
     identifier = _hashed_id("archive-workout", category, row.get("Sid"), row["Time"])
+    summary = _archive_numbers(data, _WORKOUT_DETAILS)
+    summary.update(_archive_numbers(data, ("distance", "calories")))
+    if "distance" in summary:
+        summary["meters"] = summary.pop("distance")
+    if "calories" in summary:
+        summary["kcal"] = summary.pop("calories")
     yield ActivityRecord(
         "workout",
         "archive",
@@ -273,7 +334,7 @@ def _archive_workout(row: dict[str, str]) -> Iterator[ActivityRecord]:
         start,
         end,
         (end - start).total_seconds() / 60,
-        details=_archive_details(row) | {"label": label},
+        details=_archive_details(row) | summary | {"label": label},
     )
 
 

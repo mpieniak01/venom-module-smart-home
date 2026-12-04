@@ -7,9 +7,11 @@ import { Button } from "@/components/ui/button";
 import { useTheme } from "@/lib/theme";
 
 import { ActivityChart, SleepTimeline } from "./activity-charts";
-import { activityCopy, activityPeriods, activitySourceColors, activitySourceLabel, extraMetrics, formatValue, mainMetrics, type ActivityCopy,
-  type ActivityData, type ActivityMetric, type ActivityPeriod, type ActivitySeries,
-  type SleepSession } from "./activity-data";
+import {
+  activityCopy, activityPeriods, activitySourceColors, activitySourceFilters, activitySourceLabel,
+  activityMetrics, defaultMetrics, formatValue, selectActivityPeriodSeries, summarizeActivity, type ActivityCopy, type ActivityData, type ActivityMetric,
+  type ActivityPeriod, type ActivitySeries, type ActivitySource, type ActivitySourceFilter, type SleepSession,
+} from "./activity-data";
 import { api } from "./devices";
 
 const cardAppearance = {
@@ -41,9 +43,9 @@ function SleepSessions({ sessions, copy, language, timezone }: {
 
   return (
     <div className="space-y-3">
-      {sessions.length > 1 && <label className="grid gap-1 text-sm text-theme-secondary">
+      {sessions.length > 1 && <label className="grid min-w-0 grid-cols-1 gap-1 text-sm text-theme-secondary">
         {copy.sleepNight}
-        <select className={selectClass + " max-w-full"} value={key(session)} onChange={event => setPicked(event.target.value)}>
+        <select className={selectClass + " w-full min-w-0"} value={key(session)} onChange={event => setPicked(event.target.value)}>
           {sessions.map(item => <option key={key(item)} value={key(item)}>
             {date.format(new Date(item.end))} · {activitySourceLabel(item, copy)}
           </option>)}
@@ -125,6 +127,9 @@ function MetricCard({ metric, series, sessions, period, timezone, copy, language
     .sort((a, b) => Date.parse(b.latest.at) - Date.parse(a.latest.at) ||
       headlineSourceOrder[a.source] - headlineSourceOrder[b.source]);
   const leading = readings[0];
+  const periodSelection = selectActivityPeriodSeries(series, period);
+  const summarySeries = periodSelection?.series ?? leading;
+  const summary = summarySeries ? summarizeActivity(summarySeries, period, timezone) : null;
   const pointLabel = period === "all" ? copy.perMonth : period !== "24h" ? copy.perDay :
     metric === "steps" ? copy.perHour : copy.raw;
   const hasChart = series.some(item => item.points.some(point => point.value != null));
@@ -136,14 +141,24 @@ function MetricCard({ metric, series, sessions, period, timezone, copy, language
         </div>
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-theme-primary">{label}</h2>
-          {leading && leading.latest?.value != null ? (
+          {leading && summarySeries && leading.latest?.value != null ? (
             <>
               <p className="text-2xl font-semibold tabular-nums tracking-tight text-theme-primary">
-                {formatValue(leading.latest.value, leading.unit, language)}
+                {summary
+                  ? `${formatValue(summary.sum, summarySeries.unit, language, true)} / ${formatValue(summary.average, summarySeries.unit, language, true)}`
+                  : formatValue(leading.latest.value, leading.unit, language)}
               </p>
               <p className="text-xs text-theme-secondary">
-                {activitySourceLabel(leading, copy)} · <time dateTime={leading.latest.at}>{date.format(new Date(leading.latest.at))}</time>
-                {leading.latest.partial && <span> · {copy.partial}</span>}
+                {periodSelection?.combined ? copy.combinedSources : activitySourceLabel(summarySeries, copy)} · {summary ? (
+                  <>{copy.periodTotal} / {copy.periodAverage} · {copy.coverage}{" "}
+                    {new Intl.NumberFormat(language).format(summary.days)}
+                    {summarySeries.source !== "archive" &&
+                      summarySeries.points.some(point => point.value != null && point.partial) &&
+                      <span> · {copy.partial}</span>}</>
+                ) : (
+                  <><time dateTime={leading.latest.at}>{date.format(new Date(leading.latest.at))}</time>
+                    {leading.latest.partial && <span> · {copy.partial}</span>}</>
+                )}
               </p>
             </>
           ) : !loading && <p className="text-xs text-theme-secondary">{copy.noValue}</p>}
@@ -176,56 +191,112 @@ function MetricCard({ metric, series, sessions, period, timezone, copy, language
   );
 }
 
-type QueryResult = { key: string; data?: ActivityData };
+type ActivitySnapshot = { data: ActivityData; payload: string; readAt: number };
+type QueryResult = {
+  period: ActivityPeriod;
+  snapshot?: ActivitySnapshot;
+  error?: "unavailable" | "denied";
+};
 
-export function ActivityView({ language, period, setPeriod, revision }: {
+export function ActivityView({ language, period, setPeriod, source, setSource, revision }: {
   language: string;
   period: ActivityPeriod;
   setPeriod: (period: ActivityPeriod) => void;
+  source: ActivitySourceFilter;
+  setSource: (source: ActivitySourceFilter) => void;
   revision: number;
 }) {
   const copy = activityCopy(language);
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<QueryResult>();
-  const [extrasOpen, setExtrasOpen] = useState(false);
-  const key = period + "/" + revision + "/" + attempt;
-  const ready = result?.key === key;
-  const data = ready ? result.data : undefined;
+  const current = result?.period === period ? result : undefined;
+  const snapshot = current?.snapshot;
+  const data = snapshot?.data;
+  const ready = current !== undefined;
 
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ period });
-    void fetch(api + "/activity/series?" + params, { signal: controller.signal, cache: "no-store" })
-      .then(async response => {
+    let pending = false;
+    async function load() {
+      if (pending || controller.signal.aborted) return;
+      pending = true;
+      try {
+        const response = await fetch(api + "/activity/series?" + params, {
+          signal: controller.signal, cache: "no-store",
+        });
+        if (controller.signal.aborted) return;
+        if (response.status === 403 || response.status === 401) {
+          setResult({ period, error: "denied" });
+          return;
+        }
         if (!response.ok) throw new Error("Activity request failed");
-        const data = await response.json() as ActivityData;
-        if (!controller.signal.aborted) setResult({ key, data });
-      }).catch(() => {
-        if (!controller.signal.aborted) setResult({ key });
-      });
-    return () => controller.abort();
-  }, [key, period]);
-
-  const seriesByMetric = useMemo(() => {
-    const byMetric = new Map<ActivityMetric, ActivitySeries[]>();
-    for (const series of data?.series ?? []) {
-      const current = byMetric.get(series.metric);
-      if (current) current.push(series);
-      else byMetric.set(series.metric, [series]);
+        const payload = await response.text();
+        const incoming = JSON.parse(payload) as ActivityData;
+        if (controller.signal.aborted) return;
+        const readAt = Date.now();
+        setResult(previous => {
+          const cached = previous?.snapshot;
+          // Keep the series stable so unchanged responses do not rebuild charts.
+          const data = previous?.period === period && cached?.payload === payload
+            ? cached.data : incoming;
+          return { period, snapshot: { data, payload, readAt } };
+        });
+      } catch {
+        if (!controller.signal.aborted) {
+          setResult(previous => ({
+            period,
+            snapshot: previous?.period === period ? previous.snapshot : undefined,
+            error: "unavailable",
+          }));
+        }
+      } finally {
+        pending = false;
+      }
     }
-    return byMetric;
-  }, [data]);
+    function refreshVisible() {
+      if (document.visibilityState === "visible") void load();
+    }
+    void load();
+    const timer = window.setInterval(refreshVisible, 30_000);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
+  }, [period, revision, attempt]);
+
+  const { seriesByMetric, sessions, workouts } = useMemo(() => {
+    const selectedSource: ActivitySource = source === "live" ? "health_connect" : "archive";
+    function matches(item: { source: ActivitySource }) {
+      return source === "all" || item.source === selectedSource;
+    }
+    const seriesByMetric = new Map<ActivityMetric, ActivitySeries[]>();
+    for (const series of data?.series ?? []) {
+      if (!matches(series)) continue;
+      const existing = seriesByMetric.get(series.metric);
+      if (existing) existing.push(series);
+      else seriesByMetric.set(series.metric, [series]);
+    }
+    const sessions = (data?.sleep_sessions ?? []).filter(matches)
+      .sort((a, b) => Date.parse(b.end) - Date.parse(a.end));
+    const workouts = (data?.workouts ?? []).filter(matches);
+    return { seriesByMetric, sessions, workouts };
+  }, [data, source]);
 
   const timezone = data?.timezone ?? "UTC";
-  const sessions = useMemo(() => [...(data?.sleep_sessions ?? [])]
-    .sort((a, b) => Date.parse(b.end) - Date.parse(a.end)), [data]);
   const date = new Intl.DateTimeFormat(language, { timeZone: timezone, dateStyle: "medium", timeStyle: "short" });
-  const availableExtras = extraMetrics.filter(metric => seriesByMetric.has(metric));
-  const visibleMetrics = mainMetrics.filter(metric =>
-    period !== "24h" || (metric !== "distance" && metric !== "active_calories") || seriesByMetric.has(metric));
-  const workouts = data?.workouts ?? [];
-  const last = data?.last_measurement_at;
-  const synced = data?.last_synced_at;
+  const readTime = new Intl.DateTimeFormat(language, {
+    timeZone: timezone, dateStyle: "short", timeStyle: "medium",
+  });
+  const visibleMetrics = activityMetrics.filter(metric =>
+    seriesByMetric.has(metric) || defaultMetrics.some(defaultMetric => defaultMetric === metric &&
+      (period !== "24h" || (metric !== "distance" && metric !== "active_calories"))));
+  const lastMeasurement = data?.last_measurement_at;
+  const lastSync = data?.last_synced_at;
+  const hasData = seriesByMetric.size > 0 || sessions.length > 0 || workouts.length > 0;
+  const errorMessage = current?.error === "denied" ? copy.denied : data ? copy.stale : copy.error;
 
   function card(metric: ActivityMetric) {
     return <MetricCard key={metric} metric={metric} series={seriesByMetric.get(metric) ?? []}
@@ -234,34 +305,61 @@ export function ActivityView({ language, period, setPeriod, revision }: {
 
   return (
     <div className="space-y-4" aria-busy={!ready}>
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <label className="grid gap-1 text-sm text-theme-secondary">
-          {copy.range}
-          <select className={selectClass} value={period}
-            onChange={event => setPeriod(event.target.value as ActivityPeriod)}>
-            {activityPeriods.map(value => <option key={value} value={value}>{copy.periods[value]}</option>)}
-          </select>
-        </label>
-        <div className="min-h-5 text-sm text-theme-secondary" role="status">
-          {!ready ? <p>{copy.loading}</p> : last ? (
-            <p>{copy.latest} · <time dateTime={last}>{date.format(new Date(last))}</time></p>
-          ) : !synced && data ? <p>{data.series.length ? copy.noLive : copy.empty}</p> : null}
-          {synced && <p className="text-xs">
-            {copy.synced} · <time dateTime={synced}>{date.format(new Date(synced))}</time>
-          </p>}
-          {data?.last_imported_at && <p className="text-xs">
-            {copy.imported} · <time dateTime={data.last_imported_at}>{date.format(new Date(data.last_imported_at))}</time>
-          </p>}
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:w-auto sm:gap-3">
+          <label className="grid min-w-0 gap-1 text-sm text-theme-secondary">
+            {copy.range}
+            <select className={selectClass + " min-w-0 w-full"} value={period}
+              onChange={event => setPeriod(event.target.value as ActivityPeriod)}>
+              {activityPeriods.map(value => <option key={value} value={value}>{copy.periods[value]}</option>)}
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-1 text-sm text-theme-secondary">
+            {copy.filterSource}
+            <select className={selectClass + " min-w-0 w-full"} value={source}
+              onChange={event => setSource(event.target.value as ActivitySourceFilter)}>
+              {activitySourceFilters.map(value =>
+                <option key={value} value={value}>{copy.sourceFilters[value]}</option>)}
+            </select>
+          </label>
         </div>
+        {!ready && <p className="text-sm text-theme-secondary" role="status">{copy.loading}</p>}
+        {snapshot && <dl className="space-y-1 text-xs text-theme-secondary">
+          <div className="flex flex-wrap gap-x-2">
+            <dt>{copy.latest}</dt>
+            <dd>{lastMeasurement
+              ? <time dateTime={lastMeasurement}>{date.format(new Date(lastMeasurement))}</time>
+              : copy.noValue}</dd>
+          </div>
+          <div className="flex flex-wrap gap-x-2">
+            <dt>{copy.synced}</dt>
+            <dd>{lastSync ? <time dateTime={lastSync}>{date.format(new Date(lastSync))}</time> : copy.noSync}</dd>
+          </div>
+          <div className="flex flex-wrap gap-x-2">
+            <dt>{copy.lastRead}</dt>
+            <dd><time dateTime={new Date(snapshot.readAt).toISOString()}>
+              {readTime.format(snapshot.readAt)}
+            </time></dd>
+          </div>
+        </dl>}
       </header>
       <details className="text-sm text-theme-secondary">
         <summary className="w-fit cursor-pointer py-1 text-theme-primary">{copy.sourceHelp}</summary>
         <p className="pt-1">{copy.sourceHelpText}</p>
+        {data?.last_imported_at && <p className="pt-1">
+          {copy.imported} · <time dateTime={data.last_imported_at}>
+            {date.format(new Date(data.last_imported_at))}
+          </time>
+        </p>}
       </details>
-      {ready && !data ? <div className="glass-panel rounded-2xl p-5 text-theme-primary" role="status">
-        <p className="mb-3">{copy.error}</p>
+      {current?.error && <div className="glass-panel space-y-3 rounded-xl p-4 text-sm text-theme-primary" role="status">
+        <p>{errorMessage}</p>
         <Button type="button" variant="outline" onClick={() => setAttempt(value => value + 1)}>{copy.retry}</Button>
-      </div> : <div className="grid gap-3 lg:grid-cols-2">{visibleMetrics.map(card)}</div>}
+      </div>}
+      {ready && data && !hasData && <p className="glass-panel rounded-xl p-4 text-sm text-theme-secondary" role="status">
+        {copy.empty}
+      </p>}
+      {(!ready || hasData) && <div className="grid gap-3 lg:grid-cols-2">{visibleMetrics.map(card)}</div>}
       {workouts.length > 0 && <section className="glass-panel rounded-2xl p-4 sm:p-5" aria-label={copy.workouts}>
         <h2 className="font-semibold text-theme-primary">{copy.workouts}</h2>
         <ul className="mt-2 max-h-64 divide-y divide-[var(--ui-border)] overflow-y-auto text-sm text-theme-secondary">
@@ -287,11 +385,6 @@ export function ActivityView({ language, period, setPeriod, revision }: {
           })}
         </ul>
       </section>}
-      {availableExtras.length > 0 && <details className="glass-panel space-y-3 rounded-2xl p-4 sm:p-5"
-        open={extrasOpen} onToggle={event => setExtrasOpen(event.currentTarget.open)}>
-        <summary className="w-fit cursor-pointer py-1 font-semibold text-theme-primary">{copy.extraDetails}</summary>
-        {extrasOpen && <div className="grid gap-3 lg:grid-cols-2">{availableExtras.map(card)}</div>}
-      </details>}
     </div>
   );
 }

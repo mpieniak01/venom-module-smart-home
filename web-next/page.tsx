@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useLanguage } from "@/lib/i18n";
 
-import { activityCopy, type ActivityPeriod } from "./activity-data";
+import { activityCopy, type ActivityPeriod, type ActivitySourceFilter } from "./activity-data";
 import { ActivityView } from "./activity-view";
 import { readConnectionIssue, type ConnectionIssue } from "./connection";
 
@@ -90,7 +90,9 @@ export default function SmartHomePage() {
   const [homeTab, setHomeTab] = useState<HomeTab>("devices");
   const [area, setArea] = useState<Area>("home");
   const [activityEnabled, setActivityEnabled] = useState(false);
+  const [capabilityRevision, setCapabilityRevision] = useState(0);
   const [activityPeriod, setActivityPeriod] = useState<ActivityPeriod>("7d");
+  const [activitySource, setActivitySource] = useState<ActivitySourceFilter>("all");
   const [activityRevision, setActivityRevision] = useState(0);
   const tab = area === "activity" ? "activity" : homeTab;
   const [historyDevice, setHistoryDevice] = useState("");
@@ -111,14 +113,40 @@ export default function SmartHomePage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetch(api + "/activity/capabilities", { cache: "no-store", signal: controller.signal })
-      .then(async response => {
+    let pending = false;
+    let checked = false;
+
+    async function checkActivity() {
+      if (checked || pending || controller.signal.aborted) return;
+      pending = true;
+      try {
+        const response = await fetch(api + "/activity/capabilities", {
+          cache: "no-store", signal: controller.signal,
+        });
         if (!response.ok) return;
         const capability = await response.json() as { enabled?: boolean } | null;
-        if (!controller.signal.aborted) setActivityEnabled(capability?.enabled === true);
-      }).catch(() => undefined);
-    return () => controller.abort();
-  }, []);
+        if (controller.signal.aborted || typeof capability?.enabled !== "boolean") return;
+        checked = true;
+        setActivityEnabled(capability.enabled);
+        if (!capability.enabled) setArea("home");
+      } catch {
+        // Keep the previous capability while the API is unreachable.
+      } finally {
+        pending = false;
+      }
+    }
+
+    function retryVisible() {
+      if (document.visibilityState === "visible") void checkActivity();
+    }
+
+    void checkActivity();
+    document.addEventListener("visibilitychange", retryVisible);
+    return () => {
+      controller.abort();
+      document.removeEventListener("visibilitychange", retryVisible);
+    };
+  }, [capabilityRevision]);
 
   useEffect(() => {
     if (area !== "home") return;
@@ -180,19 +208,21 @@ export default function SmartHomePage() {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    if (area !== "home") return;
+    let active = true;
+    void refresh(false, true);
     function refreshVisible() {
-      if (document.visibilityState === "visible") void refresh();
+      if (active && document.visibilityState === "visible") void refresh();
     }
 
     let stream: EventSource | undefined;
     let scheduled: number | undefined;
     let streaming = false;
     function scheduleRefresh() {
-      if (scheduled !== undefined) return;
+      if (!active || scheduled !== undefined) return;
       scheduled = window.setTimeout(() => {
         scheduled = undefined;
-        if (document.visibilityState === "visible") void refresh(false, true);
+        if (active && document.visibilityState === "visible") void refresh(false, true);
       }, 150);
     }
     function syncStream() {
@@ -223,6 +253,7 @@ export default function SmartHomePage() {
     const reconciliation = window.setInterval(refreshVisible, 30000);
     document.addEventListener("visibilitychange", visibilityChanged);
     return () => {
+      active = false;
       stream?.close();
       window.clearTimeout(scheduled);
       window.clearInterval(timer);
@@ -230,8 +261,9 @@ export default function SmartHomePage() {
       document.removeEventListener("visibilitychange", visibilityChanged);
       refreshRequest.current?.abort();
       refreshRequest.current = null;
+      queuedRefresh.current = false;
     };
-  }, [refresh]);
+  }, [area, refresh]);
 
   async function submit(device: Device, command: DeviceCommand): Promise<boolean | undefined> {
     if (issue) return false;
@@ -358,6 +390,7 @@ export default function SmartHomePage() {
       <header className="flex items-center justify-between gap-2 sm:gap-4">
         <h1 id="smart-home-heading" className="text-2xl font-semibold text-theme-primary sm:text-3xl">Smart Life</h1>
         <Button type="button" variant="outline" aria-label={copy.refresh} className="h-11" onClick={() => {
+          setCapabilityRevision(revision => revision + 1);
           if (tab === "activity") {
             setActivityRevision(revision => revision + 1);
             return;
@@ -397,7 +430,8 @@ export default function SmartHomePage() {
       {activityEnabled && <section role="tabpanel" id="smart-life-panel-activity"
         aria-labelledby="smart-life-tab-activity" hidden={area !== "activity"}>
         {area === "activity" && <ActivityView language={language} period={activityPeriod}
-          setPeriod={setActivityPeriod} revision={activityRevision} />}
+          setPeriod={setActivityPeriod} source={activitySource} setSource={setActivitySource}
+          revision={activityRevision} />}
       </section>}
       <section id="smart-life-panel-home" role={activityEnabled ? "tabpanel" : undefined}
         aria-labelledby={activityEnabled ? "smart-life-tab-home" : undefined}
