@@ -623,11 +623,15 @@ function activityResponse(period, value) {
     period,
     timezone: "Europe/Warsaw",
     last_measurement_at: at,
+    last_synced_at: at,
     sleep_sessions: [],
     workouts: [],
     series: [
       { metric: "steps", source: "android", unit: "steps", points: [{ ...point, value: 123 }], latest: { ...point, value: 123 } },
       { metric: "steps", source: "mi_fitness", unit: "steps", points: [point], latest: point },
+      ...(period === "24h" ? [] : [
+        { metric: "distance", source: "health_connect", unit: "m", points: [point], latest: point },
+      ]),
     ],
   });
 }
@@ -674,6 +678,13 @@ test("only requests personal activity after selecting the enabled tab and uses t
 
   fireEvent.click(screen.getByRole("button", { name: "Odśwież" }));
   await waitFor(() => assert.deepEqual(requests.map(request => request.period), ["7d", "30d", "30d"]));
+  const distance = within(screen.getByRole("region", { name: "Dystans" }));
+  assert.ok(await distance.findByText("Health Connect · suma dobowa"));
+  assert.ok(screen.getByText(/Ostatnia synchronizacja z telefonu/));
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Zakres aktywności" }), { target: { value: "24h" } });
+  await waitFor(() => assert.equal(requests.at(-1).period, "24h"));
+  assert.equal(screen.queryByRole("region", { name: "Dystans" }), null);
 });
 
 test("keeps activity hidden when the personal endpoint is disabled", async (t) => {

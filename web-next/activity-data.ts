@@ -1,9 +1,9 @@
 export const activityPeriods = ["24h", "7d", "30d", "90d", "all"] as const;
 export type ActivityPeriod = (typeof activityPeriods)[number];
-export type ActivitySource = "archive" | "mi_fitness" | "android";
+export type ActivitySource = "archive" | "mi_fitness" | "android" | "health_connect";
 
-export const mainMetrics = ["steps", "sleep", "heart_rate", "spo2"] as const;
-export const archiveMetrics = ["distance", "active_calories", "stress", "resting_heart_rate"] as const;
+export const mainMetrics = ["steps", "distance", "sleep", "heart_rate", "spo2"] as const;
+export const archiveMetrics = ["active_calories", "stress", "resting_heart_rate"] as const;
 export type ActivityMetric = (typeof mainMetrics)[number] | (typeof archiveMetrics)[number];
 
 export type ActivityPoint = {
@@ -41,6 +41,7 @@ export type ActivityData = {
   timezone: string;
   last_measurement_at: string | null;
   last_imported_at?: string | null;
+  last_synced_at?: string | null;
   series: ActivitySeries[];
   sleep_sessions: SleepSession[];
   workouts: { start: string; end: string | null; source: ActivitySource; label: string; minutes: number | null }[];
@@ -50,14 +51,14 @@ const messages = {
   pl: {
     tab: "Aktywność użytkownika", shortTab: "Aktywność", range: "Zakres aktywności", loading: "Wczytywanie danych…",
     error: "Nie udało się odczytać danych aktywności.", retry: "Spróbuj ponownie",
-    empty: "Brak danych w wybranym zakresie.", noLive: "Dane archiwalne", latest: "Ostatni pomiar", imported: "Ostatni import",
+    empty: "Brak danych w wybranym zakresie.", noLive: "Dane archiwalne", latest: "Ostatni pomiar", imported: "Ostatni import", synced: "Ostatnia synchronizacja z telefonu",
     details: "Pokaż dane", time: "Czas", source: "Źródło", value: "Wartość", noValue: "Brak pomiaru",
     partial: "Niepełny okres", coverage: "Dni z danymi", daySamples: "Liczba próbek",
     perMonth: "Według miesięcy", perDay: "Według dni", raw: "Odczyty", perHour: "Według godzin",
     lastSession: "Przebieg sesji snu", sleepNight: "Sesja snu", workoutName: "Aktywność", archiveDetails: "Szczegóły archiwum",
     phases: "Fazy snu", score: "Wynik snu", noStages: "Brak danych o fazach.", workouts: "Treningi",
     periods: { "24h": "24 godziny", "7d": "7 dni", "30d": "30 dni", "90d": "90 dni", all: "Całość" },
-    sources: { archive: "Archiwum Mi Fitness", mi_fitness: "Mi Fitness", android: "Android" },
+    sources: { archive: "Archiwum Mi Fitness", mi_fitness: "Mi Fitness", android: "Android", health_connect: "Health Connect · suma dobowa" },
     metrics: { steps: "Kroki", sleep: "Sen", heart_rate: "Tętno", spo2: "SpO₂",
       distance: "Dystans", active_calories: "Kalorie aktywne", stress: "Stres",
       resting_heart_rate: "Tętno spoczynkowe" },
@@ -68,14 +69,14 @@ const messages = {
   en: {
     tab: "User activity", shortTab: "Activity", range: "Activity range", loading: "Loading activity…",
     error: "Activity data could not be loaded.", retry: "Try again",
-    empty: "No data in the selected range.", noLive: "Archive data", latest: "Latest measurement", imported: "Latest import",
+    empty: "No data in the selected range.", noLive: "Archive data", latest: "Latest measurement", imported: "Latest import", synced: "Last sync from phone",
     details: "Show data", time: "Time", source: "Source", value: "Value", noValue: "No measurement",
     partial: "Partial period", coverage: "Days with data", daySamples: "Sample count",
     perMonth: "By month", perDay: "By day", raw: "Readings", perHour: "By hour",
     lastSession: "Sleep session timeline", sleepNight: "Sleep session", workoutName: "Activity", archiveDetails: "Archive details",
     phases: "Sleep stages", score: "Sleep score", noStages: "No sleep stage data.", workouts: "Workouts",
     periods: { "24h": "24 hours", "7d": "7 days", "30d": "30 days", "90d": "90 days", all: "All time" },
-    sources: { archive: "Mi Fitness archive", mi_fitness: "Mi Fitness", android: "Android" },
+    sources: { archive: "Mi Fitness archive", mi_fitness: "Mi Fitness", android: "Android", health_connect: "Health Connect · daily total" },
     metrics: { steps: "Steps", sleep: "Sleep", heart_rate: "Heart rate", spo2: "SpO₂",
       distance: "Distance", active_calories: "Active calories", stress: "Stress",
       resting_heart_rate: "Resting heart rate" },
@@ -86,14 +87,14 @@ const messages = {
   de: {
     tab: "Nutzeraktivität", shortTab: "Aktivität", range: "Zeitraum", loading: "Aktivitätsdaten werden geladen…",
     error: "Aktivitätsdaten konnten nicht geladen werden.", retry: "Erneut versuchen",
-    empty: "Keine Daten im gewählten Zeitraum.", noLive: "Archivdaten", latest: "Letzte Messung", imported: "Letzter Import",
+    empty: "Keine Daten im gewählten Zeitraum.", noLive: "Archivdaten", latest: "Letzte Messung", imported: "Letzter Import", synced: "Letzte Synchronisierung vom Handy",
     details: "Daten anzeigen", time: "Zeit", source: "Quelle", value: "Wert", noValue: "Keine Messung",
     partial: "Unvollständiger Zeitraum", coverage: "Tage mit Daten", daySamples: "Anzahl der Messungen",
     perMonth: "Nach Monat", perDay: "Nach Tag", raw: "Messwerte", perHour: "Nach Stunde",
     lastSession: "Verlauf der Schlafsitzung", sleepNight: "Schlafsitzung", workoutName: "Aktivität", archiveDetails: "Archivdetails",
     phases: "Schlafphasen", score: "Schlafbewertung", noStages: "Keine Schlafphasendaten.", workouts: "Trainingseinheiten",
     periods: { "24h": "24 Stunden", "7d": "7 Tage", "30d": "30 Tage", "90d": "90 Tage", all: "Gesamter Zeitraum" },
-    sources: { archive: "Mi Fitness-Archiv", mi_fitness: "Mi Fitness", android: "Android" },
+    sources: { archive: "Mi Fitness-Archiv", mi_fitness: "Mi Fitness", android: "Android", health_connect: "Health Connect · Tagessumme" },
     metrics: { steps: "Schritte", sleep: "Schlaf", heart_rate: "Herzfrequenz", spo2: "SpO₂",
       distance: "Strecke", active_calories: "Aktive Kalorien", stress: "Stress",
       resting_heart_rate: "Ruheherzfrequenz" },
@@ -152,6 +153,6 @@ export function sleepSegments(session: SleepSession) {
 }
 
 export function activitySourceColors(theme: string): Record<ActivitySource, string> {
-  return theme === "venom-light" ? { archive: "#475569", mi_fitness: "#0369a1", android: "#a21caf" }
-    : { archive: "#94a3b8", mi_fitness: "#38bdf8", android: "#e879f9" };
+  return theme === "venom-light" ? { archive: "#475569", mi_fitness: "#0369a1", android: "#a21caf", health_connect: "#047857" }
+    : { archive: "#94a3b8", mi_fitness: "#38bdf8", android: "#e879f9", health_connect: "#34d399" };
 }

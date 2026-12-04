@@ -177,9 +177,9 @@ Instrukcję konfiguracji portu, dozwolonych adresów i zapory znajdziesz w [prze
 
 ## Aktywność użytkownika
 
-Zakładka pokazuje kroki, sen, tętno i SpO₂ z lokalnych importów. Dystans, kalorie,
-stres i treningi pojawiają się w szczegółach, gdy zawiera je archiwum. Archiwum
-Mi Fitness, Mi Fitness w Health Connect i licznik Androida mają osobne serie.
+Zakładka pokazuje kroki, dystans, sen, tętno i SpO₂. Kalorie, stres i treningi
+pojawiają się w szczegółach, gdy zawiera je archiwum. Archiwum Mi Fitness,
+lokalne próbki Mi Fitness i Androida oraz sumy dobowe z telefonu mają osobne serie.
 Dzień z końca eksportu albo z bieżącej próbki może obejmować tylko część doby.
 
 Aby włączyć zakładkę, ustaw `VENOM_SMART_HOME_ACTIVITY_ENABLED=1` w środowisku
@@ -202,6 +202,41 @@ Moduł zapisuje dane w `data/modules/<scope>/smart_home/activity.sqlite3`.
 Ponowny import tego samego wejścia zachowuje liczbę rekordów. Źródłowe pliki
 można trzymać poza katalogiem repozytorium.
 
-Pierwsze wydanie obsługuje lokalny plik Health Connect z czterema typami danych.
-Moduł pobiera wykresy po wejściu w zakładkę i korzysta z osobnej bazy,
-więc panel historii aktywności działa również podczas przerwy w Home Assistant.
+Import pliku Health Connect obsługuje kroki, sen, tętno i SpO₂. Moduł pobiera
+wykresy po wejściu w zakładkę i korzysta z osobnej bazy, więc historia aktywności
+działa również podczas przerwy w Home Assistant.
+
+### Automatyczne sumy dobowe z telefonu
+
+Aplikacja Life Dashboard Companion odczytuje sumy dobowe z Android Health
+Connect i wysyła je bezpośrednio przez HTTPS. Venom zapisuje dystans w metrach
+oraz opcjonalnie kroki. Ponowna dostawa aktualizuje istniejącą dobę, a starszy
+pakiet może uzupełnić brakujące dni. Wykresy w zakresie od 7 dni pokazują
+bieżącą dobę z oznaczeniem niepełnego okresu i czas ostatniej synchronizacji.
+Dostępny zakres oraz źródła pomiarów zależą od danych zapisanych w Health Connect.
+[Format i zasady wysyłki Life Dashboard](https://github.com/owen282000/life-dashboard-companion-app/blob/main/docs/webhook.md#daily-totals)
+
+Odbiornik działa jako osobny proces z jednym adresem do zapisu. Użyj tego samego
+katalogu roboczego i profilu przechowywania co backend Venoma. Przykład lokalny
+używa certyfikatu TLS z adresem loopback w SAN.
+
+```bash
+mkdir -p ~/.config/venom
+(umask 077; set -o noclobber; openssl rand -hex 32 > ~/.config/venom/activity-sync.secret)
+export VENOM_SMART_HOME_ACTIVITY_SYNC_SECRET_FILE="$HOME/.config/venom/activity-sync.secret"
+PYTHONPATH=modules/venom-module-smart-home .venv/bin/python -m uvicorn \
+  venom_module_smart_home.api.activity_sync:create_app --factory \
+  --host 127.0.0.1 --port 8899 --no-proxy-headers \
+  --ssl-certfile /ścieżka/do/cert.pem --ssl-keyfile /ścieżka/do/key.pem
+```
+
+Dla telefonu udostępnij port odbiornika w prywatnej sieci i użyj adresu HTTPS
+zgodnego z certyfikatem. Przy certyfikacie własnym potwierdź jego odcisk w
+ustawieniach **Server certificates** aplikacji. W zakładce **Health** włącz
+**Daily totals in payload**, wybierz **Distance** i ewentualnie **Steps**, a
+następnie dodaj adres kończący się na `/api/v1/smart-home/activity/sync`.
+Wklej tekst sekretu w ustawienie **Signing secret** danego adresu i wykonaj
+**Send test**. Potem uruchom synchronizację danych. **Send history** może
+uzupełnić wcześniejsze dni dostępne dla aplikacji. Przy wyłączonym PC aplikacja
+kolejkuje nieudane wysyłki w granicach pojemności swojej kolejki.
+[Konfiguracja podpisu i certyfikatu](https://github.com/owen282000/life-dashboard-companion-app/blob/main/docs/webhook.md#the-request)

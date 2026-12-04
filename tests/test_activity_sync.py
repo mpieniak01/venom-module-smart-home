@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import sqlite3
+from contextlib import closing
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from venom_module_smart_home.activity_store import activity_data
+from venom_module_smart_home.api import activity_sync
+
+TEST_SECRET = "test activity signing key " * 2 + "local"
+PATH = activity_sync.SYNC_PATH
+
+
+@pytest.fixture
+def receiver(tmp_path, monkeypatch):
+    file = tmp_path / "secret"
+    file.write_text(TEST_SECRET + "\n", encoding="utf-8")
+    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_SYNC_SECRET_FILE", str(file))
+    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_TIMEZONE", "Europe/Warsaw")
+    db = tmp_path / "activity.sqlite3"
+    monkeypatch.setattr(activity_sync, "resolve_module_state_path", lambda **_: db)
+    return TestClient(activity_sync.create_app(), base_url="https://testserver"), db
+
+
+def _signed(body: bytes) -> dict[str, str]:
+    signature = hmac.new(TEST_SECRET.encode(), body, hashlib.sha256).hexdigest()
+    return {"X-Signature": f"sha256={signature}", "Content-Type": "application/json"}
+
+
+def _post(client, payload, **kwargs):
+    body = json.dumps(payload).encode()
+    return client.post(PATH, content=body, headers=_signed(body), **kwargs)
+
+
+def _envelope(at, sequence, *totals):
+    return {
+        "timestamp": at,
+        "source": "health_connect",
+        "sequence": sequence,
+        "daily_totals": totals,
+    }
+
+
+def test_persists_idempotent_daily_totals_and_keeps_source(receiver):
+    client, db = receiver
+    first = _envelope(
+        "2026-01-03T11:00:00Z",
+        5,
+        {"date": "2026-01-03", "distance_meters": 1813.5, "steps": 3012},
+    )
+    first["distance"] = [{"meters": 999999, "source": "other"}]
+    accepted = _post(client, first)
+    assert accepted.status_code == 204
+    assert accepted.headers["Cache-Control"] == "no-store"
+    with closing(sqlite3.connect(db)) as db_connection:
+        before = db_connection.execute(
+            "SELECT COUNT(*), MAX(imported_at) FROM activity_records"
+        ).fetchone()
+    assert _post(client, first).status_code == 204
+    with closing(sqlite3.connect(db)) as db_connection:
+        assert (
+            db_connection.execute(
+                "SELECT COUNT(*), MAX(imported_at) FROM activity_records"
+            ).fetchone()
+            == before
+        )
+    assert before[0] == 2
+
+    at = datetime(2026, 1, 3, 12, tzinfo=UTC)
+    result = activity_data(db, "7d", "Europe/Warsaw", now=at)
+    series = {s["metric"]: s for s in result["series"]}
+    assert result["last_imported_at"] is None
+    assert result["last_synced_at"] == "2026-01-03T11:00:00.000000+00:00"
+    assert series["distance"]["source"] == "health_connect"
+    assert series["distance"]["latest"]["value"] == 1813.5
+    assert series["distance"]["latest"]["partial"] is True
+    assert series["steps"]["latest"]["value"] == 3012
+    assert activity_data(db, "24h", "Europe/Warsaw", now=at)["series"] == []
+
+
+def test_reorders_snapshots_by_time_and_sequence_without_losing_backfill(receiver):
+    client, db = receiver
+    for at, sequence, days in [
+        ("2026-01-03T11:00:00Z", 40, [{"date": "2026-01-03", "distance_meters": 500}]),
+        ("2026-01-03T11:00:00Z", 41, [{"date": "2026-01-03", "distance_meters": 900}]),
+        ("2026-01-03T11:00:00Z", 40, [{"date": "2026-01-03", "distance_meters": 300}]),
+        (
+            "2026-01-03T10:00:00Z",
+            39,
+            [
+                {"date": "2026-01-03", "distance_meters": 100},
+                {"date": "2026-01-02", "distance_meters": 0},
+            ],
+        ),
+        ("2026-01-04T08:00:00Z", 1, [{"date": "2026-01-03", "distance_meters": 1200}]),
+        ("2026-01-03T12:00:00Z", 42, [{"date": "2026-01-03", "distance_meters": 999}]),
+    ]:
+        assert _post(client, _envelope(at, sequence, *days)).status_code == 204
+    result = activity_data(db, "7d", "Europe/Warsaw", now=datetime(2026, 1, 4, 12, tzinfo=UTC))
+    points = result["series"][0]["points"]
+    assert [(p["day"], p["value"], p["partial"]) for p in points] == [
+        ("2026-01-02", 0, False),
+        ("2026-01-03", 1200, False),
+    ]
+
+
+def test_uses_the_senders_local_day_at_midnight(receiver):
+    client, db = receiver
+    payload = _envelope("2026-01-03T22:15:00Z", 5, {"date": "2026-01-04", "distance_meters": 500})
+    assert _post(client, {**payload, "timezone": "Venom/Invalid"}).status_code == 422
+    assert _post(client, {**payload, "timezone": "Europe/Athens"}).status_code == 204
+    result = activity_data(db, "7d", "Europe/Warsaw", now=datetime(2026, 1, 5, 12, tzinfo=UTC))
+    point = result["series"][0]["points"][-1]
+    assert (point["day"], point["partial"]) == ("2026-01-04", True)
+
+
+def test_refuses_unsigned_tampered_and_plain_http_requests(receiver):
+    client, db = receiver
+    data = b'{"test":true,"source":"health_connect"}'
+    assert client.post(PATH, content=data).status_code == 401
+    assert client.post(PATH, content=data + b" ", headers=_signed(data)).status_code == 401
+    assert (
+        client.post("http://testserver" + PATH, content=data, headers=_signed(data)).status_code
+        == 403
+    )
+    assert client.post(PATH, content=data, headers=_signed(data)).status_code == 204
+    assert not db.exists()
+
+
+@pytest.mark.parametrize(
+    "totals",
+    [
+        [{"date": "2026-01-04", "distance_meters": 1}],
+        [{"date": "2026-01-03", "distance_meters": -10}],
+        [{"date": "2026-01-03", "steps": True}],
+        [{"date": "2026-01-03", "steps": 2**64}],
+        [{"date": "2026-01-03", "distance_meters": 1e100}],
+        [{"date": "2026-01-03"}, {"date": "2026-01-03", "distance_meters": 1}],
+    ],
+)
+def test_bad_daily_totals_fail_without_persisting(receiver, totals):
+    client, db = receiver
+    response = _post(client, _envelope("2026-01-03T11:00:00Z", 1, *totals))
+    assert response.status_code == 422
+    assert response.json() == {"detail": "invalid_activity_snapshot"}
+    assert not db.exists()
+
+
+def test_enforces_size_limit_for_declared_and_streamed_bodies(receiver, monkeypatch):
+    client, db = receiver
+    monkeypatch.setattr(activity_sync, "_MAX_BYTES", 10)
+    data = b'{"test":true,"source":"health_connect"}'
+    assert client.post(PATH, content=data, headers=_signed(data)).status_code == 413
+    parts = iter([data[:8], data[8:]])
+    assert client.post(PATH, content=parts, headers=_signed(data)).status_code == 413
+    assert not db.exists()
+
+
+def test_retry_can_succeed_after_storage_failure(receiver, monkeypatch):
+    client, db = receiver
+    payload = _envelope(
+        "2026-01-03T11:00:00Z",
+        1,
+        {"date": "2026-01-03", "distance_meters": 1500},
+    )
+    original = activity_sync.upsert_records
+
+    def fail(connection, records):
+        original(connection, records)
+        raise sqlite3.OperationalError("storage failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(activity_sync, "upsert_records", fail)
+        assert _post(client, payload).status_code == 503
+    assert activity_data(db, "all", "Europe/Warsaw")["series"] == []
+    assert _post(client, payload).status_code == 204
+
+
+def test_receiver_requires_a_signing_secret(monkeypatch, tmp_path):
+    monkeypatch.delenv("VENOM_SMART_HOME_ACTIVITY_SYNC_SECRET_FILE", raising=False)
+    with pytest.raises(RuntimeError, match="SECRET_FILE"):
+        activity_sync.create_app()
+    file = tmp_path / "short"
+    file.write_text("too short", encoding="utf-8")
+    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_SYNC_SECRET_FILE", str(file))
+    with pytest.raises(RuntimeError, match="32"):
+        activity_sync.create_app()

@@ -23,7 +23,7 @@ const cardAppearance = {
   resting_heart_rate: { icon: HeartPulse, accent: "text-rose-400", mark: "bg-rose-400/10" },
 };
 
-const headlineSourceOrder = { mi_fitness: 0, archive: 1, android: 2 };
+const headlineSourceOrder = { health_connect: 0, mi_fitness: 1, archive: 2, android: 3 };
 const selectClass = "min-h-11 rounded-xl border border-theme bg-theme-overlay-strong px-3 text-theme-primary";
 const columnClass = "p-2 align-top";
 
@@ -221,6 +221,7 @@ export function ActivityView({ language, period, setPeriod, revision }: {
   const date = new Intl.DateTimeFormat(language, { timeZone: timezone, dateStyle: "medium", timeStyle: "short" });
   const hasArchive = archiveMetrics.some(metric => seriesByMetric.has(metric)) || Boolean(data?.workouts.length);
   const last = data?.last_measurement_at;
+  const synced = data?.last_synced_at;
 
   function card(metric: ActivityMetric) {
     return <MetricCard key={metric} metric={metric} series={seriesByMetric.get(metric) ?? []}
@@ -238,8 +239,12 @@ export function ActivityView({ language, period, setPeriod, revision }: {
           </select>
         </label>
         <div className="min-h-5 text-sm text-theme-secondary" role="status">
-          <p>{!ready ? copy.loading : last ? <>{copy.latest} · <time dateTime={last}>{date.format(new Date(last))}</time></> :
-            data?.series.length ? copy.noLive : data ? copy.empty : null}</p>
+          {!ready ? <p>{copy.loading}</p> : last ? (
+            <p>{copy.latest} · <time dateTime={last}>{date.format(new Date(last))}</time></p>
+          ) : !synced && data ? <p>{data.series.length ? copy.noLive : copy.empty}</p> : null}
+          {synced && <p className="text-xs">
+            {copy.synced} · <time dateTime={synced}>{date.format(new Date(synced))}</time>
+          </p>}
           {data?.last_imported_at && <p className="text-xs">
             {copy.imported} · <time dateTime={data.last_imported_at}>{date.format(new Date(data.last_imported_at))}</time>
           </p>}
@@ -248,7 +253,7 @@ export function ActivityView({ language, period, setPeriod, revision }: {
       {ready && !data ? <div className="glass-panel rounded-2xl p-5 text-theme-primary" role="status">
         <p className="mb-3">{copy.error}</p>
         <Button type="button" variant="outline" onClick={() => setAttempt(value => value + 1)}>{copy.retry}</Button>
-      </div> : <div className="grid gap-3 lg:grid-cols-2">{mainMetrics.map(card)}</div>}
+      </div> : <div className="grid gap-3 lg:grid-cols-2">{mainMetrics.filter(metric => metric !== "distance" || period !== "24h").map(card)}</div>}
       {hasArchive && <details className="glass-panel space-y-3 rounded-2xl p-4 sm:p-5"
         onToggle={event => setArchiveOpen(event.currentTarget.open)}>
         <summary className="w-fit cursor-pointer py-1 font-semibold text-theme-primary">{copy.archiveDetails}</summary>

@@ -114,7 +114,13 @@ def upsert_records(connection: sqlite3.Connection, records: Iterable[ActivityRec
             details = excluded.details,
             source_updated = excluded.source_updated,
             imported_at = excluded.imported_at
-        WHERE (source_updated IS NULL OR excluded.source_updated >= source_updated)
+        WHERE (
+            source_updated IS NULL OR excluded.source_updated > source_updated OR
+            (excluded.source_updated = source_updated AND
+             (json_extract(activity_records.details, '$.sequence') IS NULL OR
+              json_extract(excluded.details, '$.sequence') >
+                  json_extract(activity_records.details, '$.sequence')))
+        )
             AND (start_at IS NOT excluded.start_at OR end_at IS NOT excluded.end_at
                 OR value IS NOT excluded.value OR day IS NOT excluded.day
                 OR details IS NOT excluded.details)
@@ -424,6 +430,7 @@ def activity_data(
         "granularity": window.granularity,
         "last_measurement_at": None,
         "last_imported_at": None,
+        "last_synced_at": None,
         "series": [],
         "sleep_sessions": [],
         "workouts": [],
@@ -445,8 +452,15 @@ def activity_data(
         groups = _buckets(_read_buckets(connection, window), window)
         data["last_measurement_at"] = latest
         data["last_imported_at"] = connection.execute(
-            "SELECT MAX(imported_at) FROM activity_records"
+            "SELECT MAX(imported_at) FROM activity_records WHERE source != 'health_connect'"
         ).fetchone()[0]
+        last_sync = connection.execute(
+            "SELECT MAX(source_updated) FROM activity_records WHERE source = 'health_connect'"
+        ).fetchone()[0]
+        if last_sync is not None:
+            data["last_synced_at"] = _utc_iso(
+                datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=last_sync)
+            )
         for (metric, source), buckets in sorted(groups.items()):
             points = _series_points(metric, buckets, window)
             latest_point = next(point for point in reversed(points) if point["value"] is not None)
