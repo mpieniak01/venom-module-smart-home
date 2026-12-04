@@ -6,8 +6,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { createElement } from "react";
 
 const { default: SmartHomePage } = createRequire(import.meta.url)(
-  "../../../web-next/optional-modules/venom-module-smart-home/page.tsx",
+  "../../../web-next/optional-modules/venom-module-smart-life/page.tsx",
 );
+
+function mockFetch(t, handler) {
+  t.mock.method(globalThis, "fetch", (...args) => args[0].endsWith("/activity/capabilities")
+    ? Promise.resolve(Response.json({ enabled: false }))
+    : handler(...args));
+}
 
 test("shows Home Assistant availability and refreshes controls after recovery", async (t) => {
   const descriptor = Object.getOwnPropertyDescriptor(document, "visibilityState");
@@ -19,7 +25,7 @@ test("shows Home Assistant availability and refreshes controls after recovery", 
 
   let connected = true;
   let state = "on";
-  t.mock.method(globalThis, "fetch", async () => connected
+  mockFetch(t, async () => connected
     ? Response.json([{ entity_id: "light.lampka", name: "Lampka", power_control: true, state }])
     : Response.json({ detail: "home_assistant_unreachable" }, { status: 502 })
   );
@@ -53,7 +59,7 @@ test("refreshes the selected history and ignores a late response from another de
   const historyRequests = [];
   const entry = (state) => Response.json([{ kind: "state", points: [{ at: "2026-12-03T08:30:00Z", state }] }]);
   const oldResponse = Promise.withResolvers();
-  t.mock.method(globalThis, "fetch", async (path, options) => {
+  mockFetch(t, async (path, options) => {
     const url = new URL(path, "http://localhost");
     if (url.pathname.endsWith("/devices")) return Response.json(devices);
     historyRequests.push({ device: url.searchParams.get("device_id"), signal: options.signal });
@@ -78,6 +84,42 @@ test("refreshes the selected history and ignores a late response from another de
 });
 
 
+test("shows chart cards for recorded PM2.5 and light activity", async (t) => {
+  t.after(cleanup);
+  const point = state => ({ at: "2026-12-03T08:30:00Z", state });
+  const lamp = { entity_id: "light.lampka", name: "Lampka", state: "on", power_control: true };
+  const purifier = { entity_id: "fan.kuchnia", name: "Oczyszczacz", state: "on" };
+  const otherLight = { ...lamp, entity_id: "light.other", name: "Drugie światło" };
+  mockFetch(t, async (path) => {
+    const url = new URL(path, "http://localhost");
+    if (url.pathname.endsWith("/devices")) return Response.json([purifier, lamp, otherLight]);
+    const entity = url.searchParams.get("device_id");
+    if (entity === purifier.entity_id) {
+      return Response.json([{ kind: "pm25", points: [point("unknown"), point("42")] }]);
+    }
+    const state = entity === lamp.entity_id ? "on" : "unavailable";
+    return Response.json([{ kind: "state", points: [point(state)] }]);
+  });
+
+  render(createElement(SmartHomePage));
+  await screen.findByText("Home Assistant · online");
+  fireEvent.click(screen.getByRole("tab", { name: "Historia domu" }));
+  const air = await screen.findByRole("region", { name: "Trend PM2.5" });
+  assert.ok(within(air).getByRole("img", { name: "Trend PM2.5" }));
+  assert.ok(within(air).getByText("42 µg/m³"));
+
+  const device = screen.getByRole("combobox", { name: "Urządzenie" });
+  fireEvent.change(device, { target: { value: lamp.entity_id } });
+  const activity = await screen.findByRole("region", { name: "Aktywność światła" });
+  assert.ok(within(activity).getByRole("img", { name: "Aktywność światła" }));
+  assert.ok(within(activity).getByText("Włączone"));
+
+  fireEvent.change(device, { target: { value: otherLight.entity_id } });
+  await screen.findByText("Niedostępne");
+  assert.equal(screen.queryByRole("region", { name: "Aktywność światła" }), null);
+});
+
+
 test("shows verified brightness and submits the latest slider value automatically", async (t) => {
   t.after(cleanup);
   const lamp = {
@@ -90,7 +132,7 @@ test("shows verified brightness and submits the latest slider value automaticall
     light: { ...lamp.light, brightness: 255, brightness_pct: 100, member_brightness: { "light.lampka": 254 } },
   };
   const commands = [];
-  t.mock.method(globalThis, "fetch", async (path, options) => {
+  mockFetch(t, async (path, options) => {
     if (path.endsWith("/devices")) return Response.json([lamp, group]);
     const request = JSON.parse(options.body);
     commands.push(request);
@@ -121,7 +163,7 @@ test("keeps slider input live while a command is pending and sends the latest se
   const sent = [];
   const delayed = Promise.withResolvers();
   const response = value => Response.json({ confirmed: true, device: { ...lamp, light: { ...lamp.light, brightness: value } } });
-  t.mock.method(globalThis, "fetch", async (path, request) => {
+  mockFetch(t, async (path, request) => {
     if (path.endsWith("/devices")) return Response.json([lamp]);
     const { value } = JSON.parse(request.body);
     sent.push(value);
@@ -148,12 +190,77 @@ test("keeps slider input live while a command is pending and sends the latest se
 });
 
 
+test("opens one device's controls and adjusts relative to a horizontal drag from either side", async (t) => {
+  t.after(cleanup);
+  const lamp = {
+    entity_id: "light.test", name: "Lampa", state: "on", power_control: true,
+    light: { brightness: 255, member_brightness: {}, brightness_supported: true,
+      rgb_supported: false, rgb: null, kelvin: null, min_kelvin: null, max_kelvin: null },
+  };
+  const sent = [];
+  mockFetch(t, async (path, request) => {
+    if (path.endsWith("/devices")) {
+      return Response.json([lamp, { ...lamp, entity_id: "light.other", name: "Druga" }]);
+    }
+    const { value } = JSON.parse(request.body);
+    sent.push(value);
+    return Response.json({ confirmed: true, device: { ...lamp, light: { ...lamp.light, brightness: value } } });
+  });
+
+  render(createElement(SmartHomePage));
+  const controls = await screen.findByRole("button", { name: "Lampa · Sterowanie" });
+  const panel = document.getElementById(controls.getAttribute("aria-controls"));
+  assert.equal(controls.getAttribute("aria-expanded"), "false");
+  assert.ok(panel.classList.contains("hidden"));
+  assert.ok(panel.classList.contains("lg:block"));
+  fireEvent.click(controls);
+  assert.equal(controls.getAttribute("aria-expanded"), "true");
+  assert.equal(panel.classList.contains("hidden"), false);
+  fireEvent.click(screen.getByRole("button", { name: "Druga · Sterowanie" }));
+  assert.equal(controls.getAttribute("aria-expanded"), "false");
+  fireEvent.click(controls);
+
+  const slider = within(panel).getByRole("slider", { name: "Lampa · Jasność" });
+  t.mock.method(slider, "getBoundingClientRect", () => ({ width: 220 }));
+  function touch(type, x, y) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+    Object.defineProperties(event, {
+      pointerId: { value: 1 }, pointerType: { value: "touch" }, isPrimary: { value: true },
+    });
+    fireEvent(slider, event);
+    return event;
+  }
+
+  assert.equal(touch("pointerdown", 50, 20).defaultPrevented, true);
+  touch("pointerup", 50, 20);
+  touch("pointerdown", 50, 20);
+  touch("pointermove", 53, 38);
+  touch("pointermove", 125, 68);
+  touch("pointercancel", 125, 68);
+  assert.equal(slider.value, "255");
+  assert.deepEqual(sent, []);
+
+  // At maximum brightness the thumb is on the right, but the drag starts on the left.
+  touch("pointerdown", 92, 20);
+  touch("pointermove", 32, 22);
+  touch("pointerup", 32, 22);
+  assert.equal(slider.value, "179");
+  await waitFor(() => assert.deepEqual(sent, [179]));
+
+  touch("pointerdown", 24, 20);
+  touch("pointermove", 52, 22);
+  touch("pointerup", 52, 22);
+  assert.equal(slider.value, "215");
+  await waitFor(() => assert.deepEqual(sent, [179, 215]));
+});
+
+
 test("puts the outlet switch and available vacuum actions next to device names", async (t) => {
   t.after(cleanup);
   let plug = { entity_id: "switch.outlet", name: "Gniazdko", power_control: true, state: "off" };
   let vacuum = { entity_id: "vacuum.test", name: "H40", power_control: false, state: "docked", vacuum_actions: ["start"] };
   const commands = [];
-  t.mock.method(globalThis, "fetch", async (path, request) => {
+  mockFetch(t, async (path, request) => {
     if (path.endsWith("/devices")) return Response.json([plug, vacuum]);
     commands.push([path.split("/").at(-1), JSON.parse(request.body)]);
     const device = path.endsWith("/power") ? (plug = { ...plug, state: "on" }) :
@@ -168,6 +275,15 @@ test("puts the outlet switch and available vacuum actions next to device names",
   fireEvent.click(toggle);
   await waitFor(() => assert.equal(toggle.getAttribute("aria-checked"), "true"));
   assert.equal(screen.queryByText("Włączone"), null);
+  const disclosure = screen.getByRole("button", { name: "H40 · Sterowanie" });
+  const panel = document.getElementById(disclosure.getAttribute("aria-controls"));
+  assert.equal(disclosure.getAttribute("aria-expanded"), "false");
+  assert.ok(panel.classList.contains("hidden"));
+  assert.equal(screen.getByText("W bazie").parentElement, panel);
+  fireEvent.click(disclosure);
+  assert.equal(disclosure.getAttribute("aria-expanded"), "true");
+  assert.equal(panel.classList.contains("hidden"), false);
+
   const start = screen.getByRole("button", { name: "H40 · Rozpocznij sprzątanie" });
   assert.equal(start.closest("header"), screen.getByRole("heading", { name: "H40" }).closest("header"));
   fireEvent.click(start);
@@ -179,7 +295,7 @@ test("puts the outlet switch and available vacuum actions next to device names",
 test("opens live device details from the name and carries the device to history", async (t) => {
   t.after(cleanup);
   const paths = [];
-  t.mock.method(globalThis, "fetch", async path => {
+  mockFetch(t, async path => {
     paths.push(path);
     if (path.endsWith("/devices")) return Response.json([
       { entity_id: "light.test", name: "Lampa", state: "on", power_control: true },
@@ -222,7 +338,7 @@ test("refreshes silently and ignores stale device reads after a command", async 
   let staleSignal;
   let reads = 0;
   const writes = [];
-  t.mock.method(globalThis, "fetch", async (path, request) => {
+  mockFetch(t, async (path, request) => {
     if (path.endsWith("/devices")) {
       reads += 1;
       if (reads === 1) return Response.json([device]);
@@ -254,7 +370,7 @@ test("refreshes silently and ignores stale device reads after a command", async 
 test("lists scenes and sends activation using the configured scene ID", async (t) => {
   t.after(cleanup);
   const actions = [];
-  t.mock.method(globalThis, "fetch", async (path, request) => {
+  mockFetch(t, async (path, request) => {
     if (path.endsWith("/devices")) return Response.json([]);
     if (path.endsWith("/scenes")) return Response.json([{ id: "evening", name: "Wieczór", available: true }]);
     actions.push([path, request.method]);
@@ -270,14 +386,14 @@ test("lists scenes and sends activation using the configured scene ID", async (t
 
 test("renders camera detections and does not print encoded event states as sensor values", async (t) => {
   t.after(cleanup);
-  t.mock.method(globalThis, "fetch", async path => path.endsWith("/devices") ? Response.json([
+  mockFetch(t, async path => path.endsWith("/devices") ? Response.json([
     { entity_id: "switch.camera", name: "Monitoring", state: "on", power_control: true, device_type: "camera" },
   ]) : Response.json([{ kind: "event", label: "Wykrycie ruchu", points: [
     { at: "2026-12-03T08:30:00Z", state: "detected" },
   ] }]));
   render(createElement(SmartHomePage));
   await screen.findByText("Home Assistant · online");
-  fireEvent.click(screen.getByRole("tab", { name: "Historia" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Historia domu" }));
   assert.ok(await screen.findByText("Wykrycie ruchu"));
   assert.ok(screen.getByText("Wykryto"));
   assert.equal(screen.queryByText("detected"), null);
@@ -289,11 +405,13 @@ test("TV sends only its supported controls and shows Home Assistant acceptance",
   const television = { volume_step: true, muted: false, apps: ["Netflix", "YouTube"], music: true };
   const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
   const commands = [];
-  t.mock.method(globalThis, "fetch", async (path, options) => {
+  const firstVolume = Promise.withResolvers();
+  mockFetch(t, async (path, options) => {
     if (path.endsWith("/devices")) return Response.json([tv]);
     assert.match(path, /media_player\.philips\/television$/);
     const command = JSON.parse(options.body);
     commands.push(command);
+    if (commands.length === 1) await firstVolume.promise;
     if (command.action === "mute") {
       return Response.json({ device: { ...tv, television: { ...television, muted: true } }, confirmed: true });
     }
@@ -301,8 +419,18 @@ test("TV sends only its supported controls and shows Home Assistant acceptance",
   });
 
   render(createElement(SmartHomePage));
-  fireEvent.click(await screen.findByRole("button", { name: "Głośniej" }));
+  const volumeUp = await screen.findByRole("button", { name: "Głośniej" });
+  volumeUp.focus();
+  fireEvent.click(volumeUp);
+  assert.equal(volumeUp.getAttribute("aria-disabled"), "true");
+  assert.equal(volumeUp.disabled, false);
+  assert.equal(document.activeElement, volumeUp);
+  fireEvent.click(volumeUp);
+  assert.deepEqual(commands, [{ action: "volume_up" }]);
+  firstVolume.resolve();
   await screen.findByText("Home Assistant przyjął polecenie.");
+  assert.equal(volumeUp.getAttribute("aria-disabled"), "false");
+  assert.equal(document.activeElement, volumeUp);
   const apps = screen.getByRole("group", { name: "Aplikacja TV" });
   assert.equal(within(apps).getAllByRole("button").length, 2);
   assert.ok(within(apps).getByRole("button", { name: "YouTube", exact: true }));
@@ -312,7 +440,7 @@ test("TV sends only its supported controls and shows Home Assistant acceptance",
   fireEvent.click(netflix);
   await waitFor(() => assert.deepEqual(commands.at(-1), { action: "app", option: "Netflix" }));
   assert.equal(document.activeElement, netflix);
-  await waitFor(() => assert.equal(screen.getByRole("button", { name: "Wycisz" }).disabled, false));
+  await waitFor(() => assert.equal(screen.getByRole("button", { name: "Wycisz" }).getAttribute("aria-disabled"), "false"));
   fireEvent.click(screen.getByRole("button", { name: "Wycisz" }));
   await screen.findByRole("button", { name: "Wyłącz wyciszenie" });
   fireEvent.click(screen.getByRole("button", { name: "Włącz muzykę z YouTube" }));
@@ -323,13 +451,67 @@ test("TV sends only its supported controls and shows Home Assistant acceptance",
 });
 
 
+test("shows TV power while playing and disables directions Home Assistant does not support", async (t) => {
+  t.after(cleanup);
+  const power = { state: "on", can_turn_on: false, can_turn_off: true };
+  const tv = {
+    entity_id: "media_player.philips", name: "Philips", state: "playing", power_control: true,
+    television: { power, volume_step: true, muted: null, apps: [], music: false },
+  };
+  const sent = [];
+  mockFetch(t, async (path, request) => {
+    if (path.endsWith("/devices")) return Response.json([tv]);
+    sent.push([path, JSON.parse(request.body)]);
+    return Response.json({
+      device: { ...tv, state: "off", television: { ...tv.television, power: { ...power, state: "off" } } },
+      confirmed: true,
+    });
+  });
+  render(createElement(SmartHomePage));
+  const toggle = await screen.findByRole("switch", { name: "Philips · Zasilanie" });
+  assert.equal(toggle.getAttribute("aria-checked"), "true");
+  assert.equal(toggle.disabled, false);
+  fireEvent.click(toggle);
+  await waitFor(() => assert.equal(toggle.getAttribute("aria-checked"), "false"));
+  assert.equal(toggle.disabled, true);
+  assert.deepEqual(sent, [["/api/v1/smart-home/devices/media_player.philips/power", { state: "off" }]]);
+});
+
+
+test("groups Ambilight in the TV card and sends its commands to the light", async (t) => {
+  t.after(cleanup);
+  const light = {
+    entity_id: "light.ambilight", name: "Ambilight", state: "off", power_control: true,
+  };
+  const tv = {
+    entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false,
+    television: { ambilight: light.entity_id, volume_step: true, muted: null, apps: [], music: false },
+  };
+  const sent = [];
+  mockFetch(t, async (path, request) => {
+    if (path.endsWith("/devices")) return Response.json([tv, light]);
+    sent.push([path, JSON.parse(request.body)]);
+    return Response.json({ device: { ...light, state: "on" }, confirmed: true });
+  });
+
+  render(createElement(SmartHomePage));
+  const tvCard = (await screen.findByRole("heading", { name: "Philips" })).closest("article");
+  const power = within(tvCard).getByRole("switch", { name: "Ambilight · Zasilanie" });
+  assert.equal(screen.getAllByRole("article").length, 1);
+  assert.equal(power.getAttribute("aria-checked"), "false");
+  fireEvent.click(power);
+  await waitFor(() => assert.equal(power.getAttribute("aria-checked"), "true"));
+  assert.deepEqual(sent, [["/api/v1/smart-home/devices/light.ambilight/power", { state: "on" }]]);
+});
+
+
 test("TV remote keeps direction keys ordered and handles Enter only within the pad", async (t) => {
   t.after(cleanup);
   const television = { volume_step: false, muted: null, apps: ["Netflix", "YouTube", "Prime Video"], music: false, remote: true };
   const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
   const requests = [];
   const first = Promise.withResolvers();
-  t.mock.method(globalThis, "fetch", async (path, options) => {
+  mockFetch(t, async (path, options) => {
     if (path.endsWith("/devices")) return Response.json([tv]);
     requests.push(JSON.parse(options.body));
     if (requests.length === 1) await first.promise;
@@ -360,7 +542,7 @@ test("a rejected app launch keeps the choice, focus and other TV controls availa
   t.after(cleanup);
   const television = { volume_step: true, muted: false, apps: ["Netflix", "Disney+", "YouTube"], music: true, remote: true };
   const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
-  t.mock.method(globalThis, "fetch", async (path) => path.endsWith("/devices")
+  mockFetch(t, async (path) => path.endsWith("/devices")
     ? Response.json([tv])
     : Response.json({ detail: "television_app_launch_failed" }, { status: 502 }));
 
@@ -383,7 +565,7 @@ test("one-off YouTube links use a separate action and leave the music shortcut i
   const television = { volume_step: false, muted: null, apps: [], music: true, youtube_link: true };
   const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
   const commands = [];
-  t.mock.method(globalThis, "fetch", async (path, request) => {
+  mockFetch(t, async (path, request) => {
     if (path.endsWith("/devices")) return Response.json([tv]);
     commands.push(JSON.parse(request.body));
     return Response.json({ device: tv, accepted: true, confirmed: false });
@@ -410,7 +592,7 @@ test("a new TV app launch clears old feedback and locks the remote until the lau
   const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
   const appLaunch = Promise.withResolvers();
   const commands = [];
-  t.mock.method(globalThis, "fetch", async (path, request) => {
+  mockFetch(t, async (path, request) => {
     if (path.endsWith("/devices")) return Response.json([tv]);
     const command = JSON.parse(request.body);
     commands.push(command);
@@ -432,4 +614,114 @@ test("a new TV app launch clears old feedback and locks the remote until the lau
   appLaunch.resolve();
   await screen.findByText("Home Assistant przyjął polecenie.");
   assert.equal(ok.disabled, false);
+});
+
+function activityResponse(period, value) {
+  const at = "2026-12-03T08:30:00Z";
+  const point = { at, day: "2026-12-03", value, count: 1, partial: true };
+  return Response.json({
+    period,
+    timezone: "Europe/Warsaw",
+    last_measurement_at: at,
+    last_synced_at: at,
+    sleep_sessions: [],
+    workouts: [{ start: at, end: at, source: "health_connect", writer: "mi_fitness", label: "walking", minutes: 25, meters: 1400, kcal: 73 }],
+    series: [
+      { metric: "steps", source: "android", unit: "steps", points: [{ ...point, value: 123 }], latest: { ...point, value: 123 } },
+      { metric: "steps", source: "mi_fitness", unit: "steps", points: [point], latest: point },
+      { metric: "heart_rate", source: "health_connect", writer: "mi_fitness", unit: "bpm", points: [point], latest: point },
+      { metric: "stress", source: "archive", unit: "score", points: [point], latest: point },
+      ...(period === "24h" ? [] : [
+        { metric: "distance", source: "health_connect", unit: "m", points: [point], latest: point },
+        { metric: "active_calories", source: "health_connect", unit: "kcal", points: [point], latest: point },
+      ]),
+    ],
+  });
+}
+
+test("only requests personal activity after selecting the enabled tab and uses the selected period", async (t) => {
+  t.after(cleanup);
+  const requests = [];
+  const first = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    const url = new URL(path, "http://localhost");
+    if (url.pathname.endsWith("/devices")) {
+      return Response.json({ detail: "home_assistant_unreachable" }, { status: 502 });
+    }
+    assert.equal(options.cache, "no-store");
+    if (url.pathname.endsWith("/activity/capabilities")) return Response.json({ enabled: true });
+    const period = url.searchParams.get("period");
+    requests.push({ period, signal: options.signal });
+    return requests.length === 1 ? first.promise : activityResponse(period, 271);
+  });
+
+  render(createElement(SmartHomePage));
+  const activityTab = await screen.findByRole("tab", { name: "Aktywność użytkownika" });
+  assert.equal(requests.length, 0);
+  fireEvent.keyDown(screen.getByRole("tab", { name: "Smart Home" }), { key: "End" });
+  assert.equal(document.activeElement?.id, activityTab.id);
+  assert.equal(Boolean(screen.queryByRole("tablist", { name: "Smart Home" })), false);
+  assert.equal(activityTab.getAttribute("aria-selected"), "true");
+  await waitFor(() => assert.equal(requests.length, 1));
+  assert.equal(requests[0].period, "7d");
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Zakres aktywności" }), { target: { value: "30d" } });
+  const steps = within(screen.getByRole("region", { name: "Kroki" }));
+  assert.ok(await steps.findByText("271"));
+  assert.ok(steps.getByRole("img", { name: "Kroki" }));
+  assert.ok(steps.getByText("Próbka Androida"));
+  assert.equal(steps.queryByText("123"), null);
+  assert.ok(steps.getByText(/Niepełny okres/));
+  fireEvent.click(steps.getByText("Pokaż dane"));
+  await waitFor(() => assert.ok(steps.queryByRole("table")));
+  assert.ok(steps.getByText("123"));
+  assert.equal(Boolean(screen.queryByText(/Home Assistant nie odpowiada/)), false);
+  assert.equal(requests[0].signal.aborted, true);
+  await act(async () => first.resolve(activityResponse("7d", 999)));
+  assert.equal(steps.queryByText("999"), null);
+
+  fireEvent.click(screen.getByRole("button", { name: "Odśwież" }));
+  await waitFor(() => assert.deepEqual(requests.map(request => request.period), ["7d", "30d", "30d"]));
+  const distance = within(screen.getByRole("region", { name: "Dystans" }));
+  assert.ok(await distance.findByText("Health Connect · Sumy dobowe"));
+  assert.ok(screen.getByText(/Ostatnia synchronizacja z telefonu/));
+  assert.ok(screen.getByRole("region", { name: "Kalorie aktywne" }));
+  const workouts = within(screen.getByRole("region", { name: "Treningi" }));
+  assert.ok(workouts.getByText("Spacer"));
+  assert.ok(workouts.getByText("Mi Fitness · przez Health Connect"));
+  const heart = within(screen.getByRole("region", { name: "Tętno" }));
+  assert.ok(heart.getByText("Mi Fitness · przez Health Connect"));
+  assert.ok(screen.getByText("Skąd są dane?"));
+  assert.ok(workouts.getByText(/1,4 km · 73 kcal/));
+
+  const extrasLabel = screen.getByText("Dodatkowe pomiary");
+  assert.equal(extrasLabel.closest("details").open, false);
+  fireEvent.click(extrasLabel);
+  assert.ok(await screen.findByRole("region", { name: "Stres" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Zakres aktywności" }), { target: { value: "24h" } });
+  await waitFor(() => assert.equal(requests.at(-1).period, "24h"));
+  const remountedExtras = (await screen.findByText("Dodatkowe pomiary")).closest("details");
+  assert.notEqual(remountedExtras, extrasLabel.closest("details"));
+  assert.equal(remountedExtras.open, true);
+  assert.equal(Boolean(screen.queryByRole("region", { name: "Dystans" })), false);
+});
+
+test("keeps activity hidden when the personal endpoint is disabled", async (t) => {
+  t.after(cleanup);
+  let checked = false;
+  t.mock.method(globalThis, "fetch", async path => {
+    if (path.endsWith("/activity/capabilities")) {
+      checked = true;
+      return Response.json({ enabled: false });
+    }
+    assert.ok(path.endsWith("/devices") || path.endsWith("/scenes"));
+    return Response.json([]);
+  });
+  render(createElement(SmartHomePage));
+  await screen.findByText("Home Assistant · online");
+  assert.equal(checked, true);
+  fireEvent.keyDown(screen.getByRole("tab", { name: "Urządzenia" }), { key: "End" });
+  assert.equal(screen.queryByRole("tab", { name: "Aktywność użytkownika" }), null);
+  assert.equal(document.activeElement.getAttribute("id"), "smart-home-tab-scenes");
+  await screen.findByText("Brak skonfigurowanych scen.");
 });

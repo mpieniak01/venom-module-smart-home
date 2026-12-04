@@ -1,0 +1,616 @@
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
+from typing import Any, TypeVar
+from zoneinfo import ZoneInfo
+
+_UNITS = {
+    "steps": "steps",
+    "sleep": "min",
+    "heart_rate": "bpm",
+    "resting_heart_rate": "bpm",
+    "spo2": "%",
+    "distance": "m",
+    "active_calories": "kcal",
+    "total_calories": "kcal",
+    "stress": "score",
+}
+_DAY_TOTALS = {"steps", "sleep", "distance", "active_calories", "total_calories"}
+_MONTH_TOTALS = _DAY_TOTALS - {"sleep"}
+_PERIOD_DAYS = {"7d": 7, "30d": 30, "90d": 90}
+_SCHEMA_VERSION = 3
+_MAX_SLEEP_SESSIONS = 14
+_MAX_WORKOUTS = 50
+_MI_FITNESS_PACKAGE = "com.xiaomi.wearable"
+_Key = TypeVar("_Key", date, datetime)
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityRecord:
+    metric: str
+    source: str
+    external_id: str
+    start: datetime
+    end: datetime | None
+    value: float | None
+    day: str | None = None
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+def activity_timezone_name() -> str:
+    return os.getenv("VENOM_SMART_HOME_ACTIVITY_TIMEZONE", "").strip() or "Europe/Warsaw"
+
+
+def _utc_iso(value: datetime) -> str:
+    if value.utcoffset() is None:
+        raise ValueError("Activity timestamps must include an offset")
+    return value.astimezone(UTC).isoformat(timespec="microseconds")
+
+
+@contextmanager
+def open_store(path: Path) -> Iterator[sqlite3.Connection]:
+    """Open a transactional writer and create its private database on first use."""
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        os.close(fd)
+    with closing(sqlite3.connect(path, timeout=15)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        _initialize(connection)
+        yield connection
+
+
+def _initialize(connection: sqlite3.Connection) -> None:
+    version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if version == _SCHEMA_VERSION:
+        return
+    if version == 1:
+        _initialize_health_deletions(connection)
+        return
+    if version == 2:
+        connection.execute(
+            "ALTER TABLE activity_health_deletions ADD COLUMN generation INTEGER NOT NULL DEFAULT 0"
+        )
+        connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+        return
+    if version != 0:
+        raise ValueError(f"Unsupported activity database version: {version}")
+    connection.execute(
+        """
+        CREATE TABLE activity_records (
+            metric TEXT NOT NULL,
+            source TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            start_at TEXT NOT NULL,
+            end_at TEXT,
+            value REAL,
+            day TEXT,
+            details TEXT NOT NULL,
+            source_updated INTEGER,
+            imported_at TEXT NOT NULL DEFAULT (STRFTIME('%Y-%m-%dT%H:%M:%f', 'now') || '+00:00'),
+            PRIMARY KEY (metric, source, external_id)
+        )
+        """
+    )
+    connection.execute(
+        "CREATE INDEX activity_records_end ON activity_records(COALESCE(end_at, start_at)) "
+        "WHERE day IS NULL"
+    )
+    connection.execute(
+        "CREATE INDEX activity_records_day ON activity_records(day) WHERE day IS NOT NULL"
+    )
+    _initialize_health_deletions(connection)
+
+
+def _initialize_health_deletions(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """
+        CREATE TABLE activity_health_deletions (
+            metric TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            sequence INTEGER NOT NULL,
+            generation INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (metric, external_id)
+        )
+        """
+    )
+    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+
+
+def record_health_deletions(
+    connection: sqlite3.Connection,
+    deletions: Iterable[tuple[str, str]],
+    generation: int,
+    sequence: int,
+    revision: int,
+) -> None:
+    """Remember removals so delayed phone deliveries cannot recreate an older record."""
+    for metric, identifier in deletions:
+        connection.execute(
+            """
+            INSERT INTO activity_health_deletions
+                (metric, external_id, revision, sequence, generation)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(metric, external_id) DO UPDATE SET
+                revision = excluded.revision,
+                sequence = excluded.sequence,
+                generation = excluded.generation
+            WHERE (excluded.generation, excluded.sequence) > (generation, sequence)
+            """,
+            (metric, identifier, revision, sequence, generation),
+        )
+        # Heart rate samples use the original record identifier followed by "#<time>".
+        connection.execute(
+            """
+            DELETE FROM activity_records
+            WHERE source = 'health_connect' AND metric = :metric AND day IS NULL
+                AND (external_id = :identifier
+                     OR (external_id >= :sample_start AND external_id < :sample_end))
+                AND CASE WHEN json_extract(details, '$.sequence') IS NULL
+                    THEN source_updated < :revision
+                    ELSE (COALESCE(json_extract(details, '$.generation'), 0),
+                          json_extract(details, '$.sequence')) <= (:generation, :sequence)
+                END
+            """,
+            {
+                "metric": metric,
+                "identifier": identifier,
+                "sample_start": identifier + "#",
+                "sample_end": identifier + "$",
+                "revision": revision,
+                "generation": generation,
+                "sequence": sequence,
+            },
+        )
+
+
+def live_records(
+    connection: sqlite3.Connection,
+    records: Iterable[ActivityRecord],
+    generation: int,
+    sequence: int,
+) -> Iterator[ActivityRecord]:
+    for record in records:
+        if record.day is None:
+            parent = (
+                record.external_id.split("#", 1)[0]
+                if record.metric == "heart_rate"
+                else record.external_id
+            )
+            deleted = connection.execute(
+                """
+                SELECT 1 FROM activity_health_deletions
+                WHERE metric = ? AND external_id IN (?, ?) AND (generation, sequence) >= (?, ?)
+                """,
+                (record.metric, record.external_id, parent, generation, sequence),
+            ).fetchone()
+            if deleted:
+                continue
+        yield record
+
+
+def upsert_records(connection: sqlite3.Connection, records: Iterable[ActivityRecord]) -> int:
+    """Insert new observations, replace corrections and skip unchanged payloads."""
+    cursor = connection.executemany(
+        """
+        INSERT INTO activity_records (
+            metric, source, external_id, start_at, end_at, value, day, details, source_updated
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(metric, source, external_id) DO UPDATE SET
+            start_at = excluded.start_at,
+            end_at = excluded.end_at,
+            value = excluded.value,
+            day = excluded.day,
+            details = excluded.details,
+            source_updated = excluded.source_updated,
+            imported_at = excluded.imported_at
+        WHERE CASE
+            WHEN excluded.source = 'health_connect'
+                AND json_extract(excluded.details, '$.sequence') IS NOT NULL
+                AND json_extract(activity_records.details, '$.sequence') IS NOT NULL
+            THEN (COALESCE(json_extract(excluded.details, '$.generation'), 0),
+                  json_extract(excluded.details, '$.sequence'))
+                > (COALESCE(json_extract(activity_records.details, '$.generation'), 0),
+                   json_extract(activity_records.details, '$.sequence'))
+            ELSE source_updated IS NULL OR excluded.source_updated > source_updated OR
+                (excluded.source_updated = source_updated AND
+                 (json_extract(activity_records.details, '$.sequence') IS NULL OR
+                  json_extract(excluded.details, '$.sequence') >
+                      json_extract(activity_records.details, '$.sequence')))
+        END
+            AND (start_at IS NOT excluded.start_at OR end_at IS NOT excluded.end_at
+                OR value IS NOT excluded.value OR day IS NOT excluded.day
+                OR details IS NOT excluded.details)
+        """,
+        (_record_tuple(item) for item in records),
+    )
+    return cursor.rowcount
+
+
+def _record_tuple(record: ActivityRecord) -> tuple[Any, ...]:
+    start = _utc_iso(record.start)
+    end = _utc_iso(record.end) if record.end is not None else None
+    if end is not None and end < start:
+        raise ValueError("Activity record ends before it starts")
+    return (
+        record.metric,
+        record.source,
+        record.external_id,
+        start,
+        end,
+        record.value,
+        record.day,
+        json.dumps(record.details, sort_keys=True, separators=(",", ":"), allow_nan=False),
+        record.details.get("source_updated"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Window:
+    period: str
+    zone: ZoneInfo
+    now: datetime
+    start: datetime | None
+
+    @property
+    def today(self) -> date:
+        return self.now.astimezone(self.zone).date()
+
+    @property
+    def short(self) -> bool:
+        return self.period == "24h"
+
+    @property
+    def granularity(self) -> str:
+        if self.short:
+            return "hour"
+        return "month" if self.period == "all" else "day"
+
+    def report_start(self) -> str:
+        return self.start.astimezone(self.zone).date().isoformat() if self.start else "0001-01-01"
+
+    def day_start(self, day: date) -> datetime:
+        return datetime.combine(day, time.min, tzinfo=self.zone).astimezone(UTC)
+
+
+def _make_window(period: str, timezone: str, now: datetime | None) -> _Window:
+    zone = ZoneInfo(timezone)
+    now = datetime.now(UTC) if now is None else datetime.fromisoformat(_utc_iso(now))
+    if period == "24h":
+        start = now - timedelta(hours=24)
+    elif period == "all":
+        start = None
+    else:
+        day = now.astimezone(zone).date() - timedelta(days=_PERIOD_DAYS[period] - 1)
+        start = datetime.combine(day, time.min, tzinfo=zone).astimezone(UTC)
+    return _Window(period, zone, now, start)
+
+
+@dataclass(slots=True)
+class _Bucket:
+    total: float = 0.0
+    values: int = 0
+    low: float | None = None
+    high: float | None = None
+    count: int = 0
+    coverage_days: int = 0
+    partial: bool = False
+
+    def add(
+        self,
+        value: float,
+        low: float | None = None,
+        high: float | None = None,
+        count: int = 1,
+        partial: bool = False,
+    ) -> None:
+        self.total += value
+        self.values += 1
+        self.count += count
+        low = value if low is None else low
+        high = value if high is None else high
+        self.low = low if self.low is None else min(self.low, low)
+        self.high = high if self.high is None else max(self.high, high)
+        self.partial |= partial
+
+    def value(self, total: bool) -> float | None:
+        if not self.values:
+            return None
+        return self.total if total else self.total / self.values
+
+    def point(self, timestamp: datetime, day: str | None, total: bool) -> dict[str, Any]:
+        return {
+            "at": _utc_iso(timestamp),
+            "day": day,
+            "value": self.value(total),
+            "low": self.low,
+            "high": self.high,
+            "count": self.count,
+            "coverage_days": self.coverage_days,
+            "partial": self.partial,
+        }
+
+
+def _row_bucket_key(row: sqlite3.Row, metric: str, window: _Window) -> date | datetime:
+    if row["day"]:
+        return date.fromisoformat(row["day"])
+    timestamp = datetime.fromisoformat(
+        (row["end_at"] if metric == "sleep" else None) or row["start_at"]
+    )
+    if not window.short:
+        return timestamp.astimezone(window.zone).date()
+    if metric in _DAY_TOTALS:
+        hour = timestamp.astimezone(window.zone).replace(minute=0, second=0, microsecond=0)
+        return hour.astimezone(UTC)
+    return timestamp
+
+
+def _buckets(
+    rows: Iterable[sqlite3.Row], window: _Window
+) -> tuple[dict[tuple[str, str], dict[date | datetime, _Bucket]], dict[str, set[str | None]]]:
+    groups: dict[tuple[str, str], dict[date | datetime, _Bucket]] = defaultdict(dict)
+    health_origins: dict[str, set[str | None]] = defaultdict(set)
+    from_at = _utc_iso(window.start) if window.start else ""
+    step_end: dict[str, str] = {}
+    for row in rows:
+        metric, source, value = row["metric"], row["source"], row["value"]
+        if value is None or metric not in _UNITS:
+            continue
+        if row["day"] is None:
+            start, end = row["start_at"], row["end_at"]
+            if start < from_at and metric != "sleep":
+                # A total for an interval cannot be divided accurately at the window boundary.
+                continue
+            if metric == "steps" and end is not None:
+                if start < step_end.get(source, ""):
+                    continue
+                step_end[source] = end
+        key = _row_bucket_key(row, metric, window)
+        details = json.loads(row["details"])
+        if source == "health_connect":
+            health_origins[metric].add(details.get("origin"))
+        partial = details.get("partial", row["day"] is None)
+        bucket = groups[metric, source].setdefault(key, _Bucket())
+        bucket.add(value, details.get("low"), details.get("high"), details.get("count", 1), partial)
+        if not window.short:
+            bucket.coverage_days = 1
+    if not window.short:
+        _mark_partial_days(groups, window.today)
+    return groups, health_origins
+
+
+def _mark_partial_days(groups: dict, today: date) -> None:
+    by_metric: dict[str, set[date]] = defaultdict(set)
+    for (metric, source), buckets in groups.items():
+        if source != "archive":
+            by_metric[metric].update(buckets)
+    for (metric, source), buckets in groups.items():
+        for day, point in buckets.items():
+            if day == today or (source == "archive" and day in by_metric[metric]):
+                point.partial = True
+
+
+def _month_rollup(metric: str, days: dict[date, _Bucket]) -> dict[date, _Bucket]:
+    months: dict[date, _Bucket] = {}
+    for day, point in days.items():
+        month = day.replace(day=1)
+        merged = months.setdefault(month, _Bucket())
+        value = point.value(metric in _DAY_TOTALS)
+        if value is not None:
+            merged.add(value, point.low, point.high, point.count, point.partial)
+            merged.coverage_days += 1
+    return months
+
+
+def _following_month(day: date) -> date:
+    return (day.replace(day=28) + timedelta(days=4)).replace(day=1)
+
+
+def _filled_keys(keys: Iterable[_Key], advance: Callable[[_Key], _Key]) -> Iterator[_Key]:
+    first, last = min(keys), max(keys)
+    while first < last:
+        yield first
+        first = advance(first)
+    yield last
+
+
+def _short_keys(buckets: Iterable[datetime], hourly: bool) -> Iterator[datetime]:
+    previous = None
+    gap = timedelta(hours=1)
+    for timestamp in sorted(buckets):
+        if previous is not None and timestamp - previous > gap:
+            yield previous + gap
+            if hourly:
+                missing = previous + gap * 2
+                while missing < timestamp:
+                    yield missing
+                    missing += gap
+        yield timestamp
+        previous = timestamp
+
+
+def _series_points(
+    metric: str, buckets: dict[date | datetime, _Bucket], window: _Window
+) -> list[dict[str, Any]]:
+    empty = _Bucket()
+    if window.short:
+        hourly = metric in _DAY_TOTALS
+        return [
+            buckets.get(key, empty).point(key, None, hourly) for key in _short_keys(buckets, hourly)
+        ]
+    total = metric in _DAY_TOTALS
+    if window.period == "all":
+        buckets = _month_rollup(metric, buckets)
+        keys = _filled_keys(buckets, _following_month)
+        total = metric in _MONTH_TOTALS
+    else:
+        keys = _filled_keys(buckets, lambda day: day + timedelta(days=1))
+    return [
+        buckets.get(day, empty).point(window.day_start(day), day.isoformat(), total) for day in keys
+    ]
+
+
+def _read_buckets(connection: sqlite3.Connection, window: _Window) -> Iterable[sqlite3.Row]:
+    end = _utc_iso(window.now)
+    start = _utc_iso(window.start) if window.start else ""
+    if window.short:
+        return connection.execute(
+            """
+            SELECT * FROM activity_records
+            WHERE day IS NULL AND COALESCE(end_at, start_at) >= ?
+                AND COALESCE(end_at, start_at) <= ?
+            ORDER BY start_at, external_id
+            """,
+            (start, end),
+        )
+    return connection.execute(
+        """
+        SELECT * FROM activity_records
+        WHERE day BETWEEN ? AND ?
+        UNION ALL
+        SELECT * FROM activity_records
+        WHERE day IS NULL AND source != 'archive' AND COALESCE(end_at, start_at) >= ?
+            AND COALESCE(end_at, start_at) <= ?
+        ORDER BY start_at, external_id
+        """,
+        (window.report_start(), window.today.isoformat(), start, end),
+    )
+
+
+def _read_details(
+    connection: sqlite3.Connection, metric: str, window: _Window, limit: int
+) -> Iterable[sqlite3.Row]:
+    return connection.execute(
+        """
+        SELECT * FROM activity_records
+        WHERE metric = ? AND day IS NULL AND COALESCE(end_at, start_at) >= ?
+            AND COALESCE(end_at, start_at) <= ?
+        ORDER BY COALESCE(end_at, start_at) DESC, source, external_id LIMIT ?
+        """,
+        (metric, _utc_iso(window.start) if window.start else "", _utc_iso(window.now), limit),
+    )
+
+
+def _reported_writer(source: str, origins: set[str | None]) -> dict[str, str]:
+    if source == "health_connect" and origins == {_MI_FITNESS_PACKAGE}:
+        return {"writer": "mi_fitness"}
+    return {}
+
+
+def _sleep_session(item: sqlite3.Row) -> dict[str, Any]:
+    details = json.loads(item["details"])
+    return {
+        "start": item["start_at"],
+        "end": item["end_at"],
+        "source": item["source"],
+        "value": item["value"],
+        "stages": details.get("stages", []),
+        "score": details.get("score"),
+        **_reported_writer(item["source"], {details.get("origin")}),
+    }
+
+
+def _workout(item: sqlite3.Row) -> dict[str, Any]:
+    details = json.loads(item["details"])
+    return {
+        "start": item["start_at"],
+        "end": item["end_at"],
+        "source": item["source"],
+        "label": details.get("label", ""),
+        "minutes": item["value"],
+        **_reported_writer(item["source"], {details.get("origin")}),
+        **{
+            field: details[field]
+            for field in ("title", "meters", "kcal")
+            if details.get(field) is not None
+        },
+    }
+
+
+def _database_connection(path: Path) -> sqlite3.Connection:
+    connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def activity_data(
+    path: Path, period: str, timezone: str, now: datetime | None = None
+) -> dict[str, Any]:
+    window = _make_window(period, timezone, now)
+    data = {
+        "period": period,
+        "timezone": timezone,
+        "granularity": window.granularity,
+        "last_measurement_at": None,
+        "last_imported_at": None,
+        "last_synced_at": None,
+        "series": [],
+        "sleep_sessions": [],
+        "workouts": [],
+    }
+    if not path.is_file():
+        return data
+    with closing(_database_connection(path)) as connection:
+        connection.execute("BEGIN")
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
+            return data
+        if version not in (1, 2, _SCHEMA_VERSION):
+            raise ValueError(f"Unsupported activity database version: {version}")
+        latest = connection.execute(
+            "SELECT MAX(COALESCE(end_at, start_at)) FROM activity_records "
+            "WHERE day IS NULL AND COALESCE(end_at, start_at) <= ?",
+            (_utc_iso(window.now),),
+        ).fetchone()[0]
+        groups, health_origins = _buckets(_read_buckets(connection, window), window)
+        data["last_measurement_at"] = latest
+        data["last_imported_at"] = connection.execute(
+            "SELECT MAX(imported_at) FROM activity_records WHERE source != 'health_connect'"
+        ).fetchone()[0]
+        last_sync = connection.execute(
+            "SELECT MAX(source_updated) FROM activity_records WHERE source = 'health_connect'"
+        ).fetchone()[0]
+        if version >= 2:
+            last_deletion = connection.execute(
+                "SELECT MAX(revision) FROM activity_health_deletions"
+            ).fetchone()[0]
+            if last_deletion is not None:
+                last_sync = max(last_sync or last_deletion, last_deletion)
+        if last_sync is not None:
+            data["last_synced_at"] = _utc_iso(
+                datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=last_sync)
+            )
+        for (metric, source), buckets in sorted(groups.items()):
+            points = _series_points(metric, buckets, window)
+            latest_point = next(point for point in reversed(points) if point["value"] is not None)
+            data["series"].append(
+                {
+                    "metric": metric,
+                    "source": source,
+                    **_reported_writer(source, health_origins.get(metric, set())),
+                    "unit": _UNITS[metric],
+                    "points": points,
+                    "latest": {key: latest_point[key] for key in ("at", "value", "partial")},
+                }
+            )
+        data["sleep_sessions"] = [
+            _sleep_session(item)
+            for item in _read_details(connection, "sleep", window, _MAX_SLEEP_SESSIONS)
+        ]
+        data["workouts"] = [
+            _workout(item) for item in _read_details(connection, "workout", window, _MAX_WORKOUTS)
+        ]
+    return data

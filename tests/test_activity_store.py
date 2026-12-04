@@ -1,0 +1,226 @@
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from venom_module_smart_home.activity_store import (
+    ActivityRecord,
+    activity_data,
+    open_store,
+    upsert_records,
+)
+
+
+def instant(value: str) -> datetime:
+    return datetime.fromisoformat(value + "+00:00")
+
+
+def record(
+    metric: str,
+    source: str,
+    at: str,
+    value: float | None,
+    *,
+    end: str | None = None,
+    day: str | None = None,
+    details: dict | None = None,
+) -> ActivityRecord:
+    return ActivityRecord(
+        metric=metric,
+        source=source,
+        external_id=at,
+        start=instant(at),
+        end=instant(end) if end else None,
+        value=value,
+        day=day,
+        details=details or {},
+    )
+
+
+def write(path: Path, *records: ActivityRecord) -> int:
+    with open_store(path) as connection:
+        return upsert_records(connection, records)
+
+
+def by_series(data: dict, metric: str, source: str) -> dict:
+    return next(
+        item for item in data["series"] if item["metric"] == metric and item["source"] == source
+    )
+
+
+def test_does_not_create_database_on_read_and_rolls_back(tmp_path):
+    path = tmp_path / "activity.sqlite3"
+    args = path, "7d", "Europe/Warsaw", instant("2026-12-04T12:00")
+    assert activity_data(*args)["series"] == []
+    assert not path.exists()
+
+    step = record("steps", "android", "2026-12-04T08:00", 10)
+    with pytest.raises(RuntimeError, match="abort"):
+        with open_store(path) as connection:
+            assert upsert_records(connection, [step]) == 1
+            raise RuntimeError("abort")
+
+    assert activity_data(*args)["series"] == []
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert write(path, step) == 1
+    assert write(path, step) == 0
+    data = activity_data(*args)
+    assert data["last_measurement_at"] == "2026-12-04T08:00:00.000000+00:00"
+    assert data["last_imported_at"]
+    assert by_series(data, "steps", "android")["latest"]["value"] == 10
+
+
+def test_keeps_latest_revision_and_allows_corrected_report(tmp_path):
+    path = tmp_path / "activity.sqlite3"
+    item = record(
+        "steps",
+        "archive",
+        "2026-12-03T00:00",
+        100,
+        day="2026-12-03",
+        details={"source_updated": 20},
+    )
+    assert write(path, item) == 1
+    assert write(path, replace(item, value=80, details={"source_updated": 19})) == 0
+    assert write(path, replace(item, value=80, details={})) == 0
+    assert write(path, replace(item, value=110)) == 1
+    assert write(path, replace(item, value=120, details={"source_updated": 21})) == 1
+    data = activity_data(path, "7d", "Europe/Warsaw", instant("2026-12-04T12:00"))
+    series = by_series(data, "steps", "archive")
+    assert series["latest"]["value"] == 120
+    assert series["points"][0]["at"] == "2026-12-02T23:00:00.000000+00:00"
+
+
+def test_rejects_reversed_or_naive_time_without_partial_write(tmp_path):
+    path = tmp_path / "activity.sqlite3"
+    item = record("steps", "android", "2026-12-04T08:00", 10)
+    for invalid in (
+        replace(item, end=instant("2026-12-04T07:59")),
+        replace(item, start=datetime(2026, 12, 4, 8)),
+    ):
+        with pytest.raises(ValueError):
+            write(path, item, invalid)
+    data = activity_data(path, "7d", "Europe/Warsaw", instant("2026-12-04T12:00"))
+    assert data["series"] == []
+
+
+def test_separates_sources_and_treats_gaps_and_overlap_as_partial(tmp_path):
+    path = tmp_path / "activity.sqlite3"
+    write(
+        path,
+        record("steps", "archive", "2026-12-01T00:00", 200, day="2026-12-01"),
+        record("steps", "archive", "2026-12-03T00:00", 250, day="2026-12-03"),
+        record("steps", "archive", "2026-12-03T10:00", 50),
+        record("steps", "mi_fitness", "2026-12-03T10:00", 60, end="2026-12-03T11:00"),
+        record("steps", "mi_fitness", "2026-12-03T10:30", 80, end="2026-12-03T11:30"),
+        record("steps", "android", "2026-12-03T10:00", 80, end="2026-12-03T11:00"),
+        record("steps", "mi_fitness", "2026-12-04T10:00", 100, end="2026-12-04T13:00"),
+    )
+    data = activity_data(path, "7d", "Europe/Warsaw", instant("2026-12-04T12:00"))
+    assert data["granularity"] == "day"
+    archive = by_series(data, "steps", "archive")
+    assert [point["value"] for point in archive["points"]] == [200, None, 250]
+    assert not archive["points"][0]["partial"]
+    assert archive["points"][2]["partial"]
+    assert by_series(data, "steps", "mi_fitness")["latest"]["value"] == 60
+    assert by_series(data, "steps", "android")["latest"]["value"] == 80
+    assert data["last_measurement_at"] == "2026-12-03T11:30:00.000000+00:00"
+
+
+def test_24_hour_range_clips_unsplittable_steps_and_keeps_sleep_across_boundary(tmp_path):
+    path = tmp_path / "activity.sqlite3"
+    stages = [
+        {
+            "start": "2026-12-03T08:00:00+00:00",
+            "end": "2026-12-03T08:10:00+00:00",
+            "stage": "light",
+        }
+    ]
+    write(
+        path,
+        record("steps", "android", "2026-12-03T07:50", 30, end="2026-12-03T08:50"),
+        record("steps", "android", "2026-12-03T09:10", 40, end="2026-12-03T09:40"),
+        record("steps", "android", "2026-12-03T11:10", 20, end="2026-12-03T11:40"),
+        record("heart_rate", "archive", "2026-12-04T00:03", 62),
+        record("heart_rate", "archive", "2026-12-04T05:10", 72),
+        record(
+            "sleep",
+            "mi_fitness",
+            "2026-12-03T06:00",
+            130,
+            end="2026-12-03T08:10",
+            details={"stages": stages},
+        ),
+        record(
+            "workout",
+            "archive",
+            "2026-12-03T11:00",
+            25,
+            end="2026-12-03T11:25",
+            details={"label": "outdoor_walking"},
+        ),
+    )
+    data = activity_data(path, "24h", "Europe/Warsaw", instant("2026-12-04T08:00"))
+    assert data["granularity"] == "hour"
+    steps = by_series(data, "steps", "android")
+    assert [p["value"] for p in steps["points"]] == [40, None, 20]
+    assert all(p["day"] is None for p in steps["points"])
+    assert [p["value"] for p in by_series(data, "heart_rate", "archive")["points"]] == [
+        62,
+        None,
+        72,
+    ]
+    assert data["sleep_sessions"][0]["stages"] == stages
+    assert data["workouts"][0]["label"] == "outdoor_walking"
+
+
+def test_all_rolls_up_months_and_tracks_covered_days(tmp_path):
+    path = tmp_path / "activity.sqlite3"
+    write(
+        path,
+        record("steps", "archive", "2024-10-28T00:00", 40, day="2024-10-28"),
+        record("steps", "archive", "2024-10-30T00:00", 20, day="2024-10-30"),
+        record("steps", "archive", "2024-12-02T00:00", 50, day="2024-12-02"),
+        record(
+            "heart_rate",
+            "archive",
+            "2024-10-28T00:00",
+            60,
+            day="2024-10-28",
+            details={"low": 54, "high": 83, "count": 10},
+        ),
+        record("heart_rate", "archive", "2024-10-30T00:00", 100, day="2024-10-30"),
+        record("sleep", "archive", "2024-10-28T00:00", 240, day="2024-10-28"),
+        record("sleep", "archive", "2024-10-30T00:00", 360, day="2024-10-30"),
+    )
+    data = activity_data(path, "all", "Europe/Warsaw", instant("2026-12-04T12:00"))
+    assert data["granularity"] == "month"
+    steps = by_series(data, "steps", "archive")["points"]
+    assert [item["day"] for item in steps] == ["2024-10-01", "2024-11-01", "2024-12-01"]
+    assert [item["value"] for item in steps] == [60, None, 50]
+    assert [item["coverage_days"] for item in steps] == [2, 0, 1]
+    hr_point = by_series(data, "heart_rate", "archive")["points"][0]
+    assert (hr_point["value"], hr_point["low"], hr_point["high"], hr_point["count"]) == (
+        80,
+        54,
+        100,
+        11,
+    )
+    assert by_series(data, "sleep", "archive")["latest"]["value"] == 300
+
+
+def test_uses_local_day_of_waking_and_respects_daylight_saving(tmp_path):
+    path = tmp_path / "activity.sqlite3"
+    write(
+        path,
+        record("sleep", "mi_fitness", "2026-03-28T22:30", 360, end="2026-03-29T04:30"),
+        record("sleep", "mi_fitness", "2026-03-29T21:30", 350, end="2026-03-30T03:30"),
+    )
+    data = activity_data(path, "7d", "Europe/Warsaw", instant("2026-03-30T12:00"))
+    points = by_series(data, "sleep", "mi_fitness")["points"]
+    assert [p["day"] for p in points] == ["2026-03-29", "2026-03-30"]
+    assert [p["at"] for p in points] == [
+        "2026-03-28T23:00:00.000000+00:00",
+        "2026-03-29T22:00:00.000000+00:00",
+    ]

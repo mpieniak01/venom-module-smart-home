@@ -1,8 +1,9 @@
 "use client";
 
 import type { Chart } from "chart.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useTheme } from "@/lib/theme";
 
 import { api, displayMode, type DetailsCopy, type Device, type Metric } from "./devices";
 
@@ -15,48 +16,101 @@ type Series = {
   unit?: string;
   chart?: boolean;
 };
-type FetchState = { key: string; series?: Series[]; error?: true };
+type FetchState = { key: string; series?: Series[]; endAt?: number; error?: true };
+type ChartPoint = { x: number; y: number | null };
 
-function HistoryChart({ points, language, label, unit, daily }: {
-  points: Point[]; language: string; label: string; unit?: string; daily: boolean;
+function numericValue(state: string) {
+  return state.trim() && Number.isFinite(Number(state)) ? Number(state) : null;
+}
+
+function lightTimeline(points: Point[], endAt: number): ChartPoint[] {
+  const values: ChartPoint[] = [];
+  for (const point of points) {
+    const x = Date.parse(point.at);
+    const y = point.state === "on" ? 1 : point.state === "off" ? 0 : null;
+    const previous = values.at(-1);
+    if (previous?.y === y) continue;
+    if (y === null && previous?.y != null) values.push({ x, y: previous.y });
+    values.push({ x, y });
+  }
+  const last = values.at(-1);
+  if (last?.y != null && last.x < endAt) values.push({ x: endAt, y: last.y });
+  return values;
+}
+
+function HistoryChart({ points, language, label, latest, unit, daily, timeline }: {
+  points: Point[]; language: string; label: string; latest?: string; unit?: string; daily?: boolean;
+  timeline?: { startAt: number; endAt: number; on: string; off: string };
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const { theme } = useTheme();
 
   useEffect(() => {
     let chart: Chart | undefined;
     let cancelled = false;
     void import("chart.js/auto").then(({ default: Chart }) => {
       if (cancelled || !canvas.current) return;
+      const themeColors = getComputedStyle(canvas.current);
+      const axis = themeColors.getPropertyValue("--text-secondary").trim() || "#94a3b8";
+      const grid = themeColors.getPropertyValue("--ui-border").trim() || "rgba(148, 163, 184, 0.18)";
+      const palette = theme === "venom-light" ? { activity: "#6d28d9", measurement: "#0369a1" } :
+        { activity: "#a78bfa", measurement: "#38bdf8" };
+      const accent = timeline ? palette.activity : palette.measurement;
       const date = new Intl.DateTimeFormat(language, daily ? { day: "numeric", month: "short" } :
         { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+      const stateLabel = (value: number | null) => value === 1 ? timeline?.on ?? "" : timeline?.off ?? "";
+      const data = timeline ? lightTimeline(points, timeline.endAt) :
+        points.map(point => ({ x: Date.parse(point.at), y: numericValue(point.state) }));
       chart = new Chart(canvas.current, {
         type: daily ? "bar" : "line",
         data: { datasets: [{
           label: unit ? label + " (" + unit + ")" : label,
-          data: points.map(point => ({
-            x: Date.parse(point.at),
-            y: point.state.trim() && Number.isFinite(Number(point.state)) ? Number(point.state) : null,
-          })),
-          borderColor: "#38bdf8", backgroundColor: "#38bdf8", pointRadius: points.length > 1 ? 0 : 3,
+          data,
+          borderColor: accent, borderWidth: daily ? 0 : 2,
+          backgroundColor: daily ? accent : timeline ? "rgba(167, 139, 250, 0.14)" : "rgba(56, 189, 248, 0.16)",
+          pointRadius: data.length === 1 ? 3 : 0,
+          pointHoverRadius: 4, fill: !daily, stepped: timeline ? "before" : false,
         }] },
         options: {
           animation: false, parsing: false, maintainAspectRatio: false,
+          interaction: { mode: "nearest", axis: "x", intersect: false },
           plugins: {
             legend: { display: false },
-            tooltip: { callbacks: { title: items => items.length ? date.format(items[0].parsed.x ?? 0) : "" } },
+            tooltip: { callbacks: {
+              title: items => items.length ? date.format(items[0].parsed.x ?? 0) : "",
+              label: timeline ? context => stateLabel(context.parsed.y) : undefined,
+            } },
           },
           scales: {
-            x: { type: "linear", ticks: { maxTicksLimit: 5, callback: value => date.format(Number(value)) },
-              offset: daily },
-            y: { title: { display: Boolean(unit), text: unit }, beginAtZero: true },
+            x: {
+              type: "linear", min: timeline?.startAt, max: timeline?.endAt, offset: daily,
+              grid: { display: false },
+              ticks: { color: axis, maxTicksLimit: 5, maxRotation: 0, callback: value => date.format(Number(value)) },
+            },
+            y: {
+              max: timeline ? 1 : undefined, offset: Boolean(timeline), beginAtZero: true,
+              grid: { color: grid }, title: { display: Boolean(unit), text: unit, color: axis },
+              ticks: { color: axis, stepSize: timeline ? 1 : undefined,
+                callback: timeline ? value => stateLabel(Number(value)) : undefined },
+            },
           },
         },
       });
     }).catch(() => undefined);
     return () => { cancelled = true; chart?.destroy(); };
-  }, [points, language, daily, label, unit]);
+  }, [points, language, daily, label, unit, timeline, theme]);
 
-  return <div className="h-52"><canvas ref={canvas} role="img" aria-label={label} /></div>;
+  return (
+    <section className="glass-panel min-w-0 space-y-3 rounded-2xl p-4 sm:p-5" aria-label={label}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h2 className="text-sm font-semibold text-theme-primary">{label}</h2>
+        {latest && <p className="font-semibold tabular-nums text-theme-secondary">{latest}</p>}
+      </div>
+      <div className="relative min-w-0" style={{ height: 224 }}>
+        <canvas ref={canvas} role="img" aria-label={label} />
+      </div>
+    </section>
+  );
 }
 
 const selectClass = "rounded-md border border-theme bg-theme-overlay-strong p-2 text-theme-primary";
@@ -79,18 +133,26 @@ export function History({ devices, deviceId, setDeviceId, period, setPeriod, rev
     if (!target || offline) return;
     const controller = new AbortController();
     const params = new URLSearchParams({ device_id: target, range: period });
+    const endAt = Date.now();
     void fetch(api + "/history?" + params, { signal: controller.signal, cache: "no-store" })
       .then(async response => {
         if (!response.ok) throw new Error("History request failed");
         const series: Series[] = await response.json();
-        if (!controller.signal.aborted) setResult({ key, series });
+        if (!controller.signal.aborted) setResult({ key, series, endAt });
       }).catch(() => {
         if (!controller.signal.aborted) setResult({ key, error: true });
       });
     return () => controller.abort();
   }, [target, period, offline, key]);
 
-  const charts = series?.filter(item => item.points.length && (item.chart || item.kind === "pm25"));
+  const charts = series?.filter(item => (item.chart || item.kind === "pm25") &&
+    item.points.some(point => numericValue(point.state) !== null)) ?? [];
+  const lightActivity = target?.startsWith("light.") ? series?.find(item => item.kind === "state" &&
+    item.points.some(point => point.state === "on" || point.state === "off")) : undefined;
+  const endAt = result?.endAt;
+  const timeline = useMemo(() => endAt === undefined ? undefined : {
+    startAt: endAt - (period === "7d" ? 7 : 1) * 86_400_000, endAt, on: states.on, off: states.off,
+  }, [endAt, period, states]);
   const rows = series?.flatMap(item =>
     item.points.map(point => ({ ...point, series: item }))
   ).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
@@ -148,11 +210,20 @@ export function History({ devices, deviceId, setDeviceId, period, setPeriod, rev
         !rows ? <p role="status">{copy.reading}</p> :
         rows.length === 0 ? <p>{copy.empty}</p> : (
           <>
-            {charts?.map((item, index) => {
-              const label = item.kind === "pm25" ? copy.chart : historyLabel(item);
-              return <HistoryChart key={label + index} points={item.points} language={language}
-                label={label} unit={historyUnit(item)} daily={item.kind === "daily_energy"} />;
-            })}
+            {(charts.length > 0 || lightActivity) && (
+              <div className={"grid gap-3" + (charts.length + Number(Boolean(lightActivity)) > 1 ? " xl:grid-cols-2" : "")}>
+                {lightActivity && timeline && <HistoryChart points={lightActivity.points} language={language}
+                  label={copy.lightActivity} timeline={timeline}
+                  latest={historyValue(lightActivity, lightActivity.points.at(-1)?.state ?? "")} />}
+                {charts.map((item, index) => {
+                  const label = item.kind === "pm25" ? copy.chart : historyLabel(item);
+                  const last = item.points.at(-1);
+                  return <HistoryChart key={label + index} points={item.points} language={language}
+                    label={label} unit={historyUnit(item)} daily={item.kind === "daily_energy"}
+                    latest={last === undefined ? undefined : historyValue(item, last.state)} />;
+                })}
+              </div>
+            )}
             {selected?.energy_history && !series?.some(item => item.kind === "daily_energy" && item.points.length) &&
               <p className="text-sm text-theme-secondary">{copy.noDailyEnergy}</p>}
             <div role="region" aria-label={copy.history} tabIndex={0} className="max-h-[28rem] overflow-auto">

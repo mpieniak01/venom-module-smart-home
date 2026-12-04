@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import math
+import os
 import re
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -17,7 +19,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from venom_core.api.transport_access import is_localhost_request, require_operator_request
 from venom_core.core.module_data_policy import ensure_module_mutation_allowed
 
+from .activity import router as activity_router
 from .ha_socket import HomeAssistantSocketError, daily_energy, state_changes
+from .ha_startup import start_home_assistant
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 CONFIG_DIR = Path.home() / ".config" / "venom"
@@ -72,6 +76,7 @@ class DetailEntityConfig(BaseModel):
 
 
 class TelevisionConfig(BaseModel):
+    ambilight: LightId | None = None
     remote: RemoteId | None = None
     apps: SelectId | None = None
     app_allowlist: list[AppName] | None = Field(default=None, max_length=100)
@@ -158,7 +163,15 @@ class PurifierState(SelectState):
     measurements: dict[Metric, Measurement]
 
 
+class TelevisionPower(BaseModel):
+    state: Literal["on", "off"] | None
+    can_turn_on: bool
+    can_turn_off: bool
+
+
 class TelevisionState(BaseModel):
+    power: TelevisionPower
+    ambilight: LightId | None = None
     remote: bool | None = None
     volume_step: bool
     muted: bool | None = None
@@ -310,11 +323,41 @@ def smart_home_request(request: Request) -> None:
             raise HTTPException(403, detail="mutation_disabled") from exc
 
 
+async def start_configured_home_assistant() -> None:
+    try:
+        ensure_module_mutation_allowed(
+            module_id="smart_home", operation_name="start_home_assistant"
+        )
+        _, token = load_config()
+    except (PermissionError, HTTPException):
+        return
+    async with home_assistant_client(token) as client:
+        await start_home_assistant(client)
+
+
+@asynccontextmanager
+async def smart_home_lifespan(_app: object) -> AsyncIterator[None]:
+    flag = os.getenv("NEXT_PUBLIC_FEATURE_SMART_HOME", "").strip().lower()
+    if flag not in {"1", "true", "yes", "on"}:
+        yield
+        return
+
+    startup = asyncio.create_task(start_configured_home_assistant())
+    try:
+        yield
+    finally:
+        startup.cancel()
+        with suppress(asyncio.CancelledError):
+            await startup
+
+
 router = APIRouter(
     prefix="/api/v1/smart-home",
     tags=["smart-home"],
+    lifespan=smart_home_lifespan,
     dependencies=[Depends(smart_home_request)],
 )
+router.include_router(activity_router)
 
 
 def load_config() -> tuple[SmartHomeConfig, str]:
@@ -448,10 +491,11 @@ async def read_purifier(client: httpx.AsyncClient, purifier: PurifierConfig) -> 
 async def read_television(
     client: httpx.AsyncClient, television: TelevisionConfig, state: str, attributes: dict,
 ) -> TelevisionState:
-    # Home Assistant MediaPlayerEntityFeature: VOLUME_STEP and VOLUME_MUTE.
-    features = attributes.get("supported_features")
-    if type(features) is not int or state not in {"on", "playing", "paused", "idle", "buffering"}:
-        features = 0
+    # Home Assistant MediaPlayerEntityFeature: TURN_ON, TURN_OFF, VOLUME_STEP and VOLUME_MUTE.
+    supported = attributes.get("supported_features")
+    features = supported if type(supported) is int else 0
+    active = state in {"on", "playing", "paused", "idle", "buffering"}
+    power_state = "on" if active else "off" if state in {"off", "standby"} else None
     muted = attributes.get("is_volume_muted")
     apps = []
     if television.apps:
@@ -469,9 +513,13 @@ async def read_television(
         remote_state, _ = await read_entity(client, television.remote)
         remote = remote_state in {"on", "off"}
     return TelevisionState(
+        power=TelevisionPower(
+            state=power_state, can_turn_on=bool(features & 128), can_turn_off=bool(features & 256),
+        ),
+        ambilight=television.ambilight,
         remote=remote,
-        volume_step=bool(features & 1024),
-        muted=muted if features & 8 and isinstance(muted, bool) else None,
+        volume_step=active and bool(features & 1024),
+        muted=muted if active and features & 8 and isinstance(muted, bool) else None,
         apps=apps,
         music=television.music_script is not None,
         youtube_link=television.youtube_player is not None,
@@ -562,24 +610,38 @@ async def device_info(entity_id: EntityId, response: Response) -> DeviceInfo:
     )
 
 
+def observed_power_state(device: DeviceState) -> str | None:
+    if device.television is not None:
+        return device.television.power.state
+    return device.state
+
+
 @router.post("/devices/{entity_id}/power")
 async def set_power(entity_id: str, request: PowerRequest) -> PowerResult:
     config, token = load_config()
     device = configured_device(config, entity_id)
     domain = device.entity_id.split(".", 1)[0]
-    if not device.power_control or domain not in {"light", "switch"}:
+    if not device.power_control or domain not in {"light", "switch", "media_player"}:
         raise HTTPException(403, detail="power_not_allowed")
     async with home_assistant_client(token) as client:
         current = await read_device(client, device)
-        if current.state == request.state:
+        state = observed_power_state(current)
+        if state == request.state:
             return PowerResult(device=current, confirmed=True)
-        if current.state not in {"on", "off"}:
+        if state not in {"on", "off"}:
             raise HTTPException(409, detail="device_unavailable")
+        if current.television is not None:
+            power = current.television.power
+            supported = power.can_turn_on if request.state == "on" else power.can_turn_off
+            if not supported:
+                raise HTTPException(422, detail="power_action_unsupported")
         await query(
             client, "POST", f"services/{domain}/turn_{request.state}",
             json={"entity_id": device.entity_id},
         )
-        return await confirm(client, device, lambda observed: observed.state == request.state)
+        return await confirm(
+            client, device, lambda observed: observed_power_state(observed) == request.state,
+        )
 
 
 @router.post("/devices/{entity_id}/vacuum")

@@ -55,6 +55,9 @@ def smart_home_client(tmp_path, monkeypatch):
                     home["outlet_state"] = request.url.path.split("_")[-1]
                 elif data.get("entity_id") == "select.vacuum":
                     home["detail_states"]["select.vacuum"]["state"] = data["option"]
+                elif request.url.path.endswith(("/media_player/turn_on", "/media_player/turn_off")):
+                    command = request.url.path.rsplit("_", 1)[-1]
+                    home["detail_states"][data["entity_id"]]["state"] = command
                 elif request.url.path.endswith("/media_player/volume_mute"):
                     home["detail_states"][data["entity_id"]]["attributes"]["is_volume_muted"] = (
                         data["is_volume_muted"]
@@ -544,6 +547,7 @@ def test_television_controls_only_configured_entities(smart_home_client):
         "television": {"apps": apps, "remote": remote, "music_script": "script.tv_music"},
     })
     config["devices"][-1]["television"]["app_allowlist"] = ["Netflix", "YouTube", "Missing"]
+    config["devices"][-1]["television"]["ambilight"] = LIGHT
     config["devices"][-1]["television"]["youtube_player"] = "media_player.tv_youtube"
     config_path.write_text(json.dumps(config))
     home["detail_states"] = {
@@ -560,7 +564,8 @@ def test_television_controls_only_configured_entities(smart_home_client):
     observed = client.get(ROOT).json()[-1]["television"]
     assert observed == {
         "volume_step": True, "muted": False, "apps": ["Netflix", "YouTube"],
-        "music": True, "remote": True, "youtube_link": True,
+        "music": True, "remote": True, "youtube_link": True, "ambilight": LIGHT,
+        "power": {"state": "on", "can_turn_on": False, "can_turn_off": False},
     }
 
     url = f"{ROOT}/{tv}/television"
@@ -611,7 +616,8 @@ def test_television_controls_only_configured_entities(smart_home_client):
     home["detail_states"][remote]["state"] = "unavailable"
     assert client.get(ROOT).json()[-1]["television"] == {
         "volume_step": False, "muted": None, "apps": [], "music": True, "remote": False,
-        "youtube_link": True,
+        "youtube_link": True, "ambilight": LIGHT,
+        "power": {"state": "off", "can_turn_on": False, "can_turn_off": False},
     }
     assert client.post(
         url, json={"action": "volume_up"}, headers=ORIGIN,
@@ -624,6 +630,37 @@ def test_television_controls_only_configured_entities(smart_home_client):
     failure = client.post(url, json={"action": "app", "option": "Netflix"}, headers=ORIGIN)
     assert failure.status_code == 502
     assert failure.json() == {"detail": "television_app_launch_failed"}
+
+
+def test_television_power_requires_opt_in_and_supported_direction(smart_home_client):
+    client, home = smart_home_client
+    tv = "media_player.tv"
+    config_path = smart_home.CONFIG_DIR / "smart-home.json"
+    config = json.loads(config_path.read_text())
+    config["devices"].append({"entity_id": tv, "name": "Philips", "television": {}})
+    config_path.write_text(json.dumps(config))
+    home["detail_states"] = {
+        tv: {"state": "playing", "attributes": {"supported_features": 256}},
+    }
+    url = f"{ROOT}/{tv}/power"
+    assert client.post(url, json={"state": "off"}, headers=ORIGIN).status_code == 403
+    assert home["commands"] == []
+
+    config["devices"][-1]["power_control"] = True
+    config_path.write_text(json.dumps(config))
+    observed = client.get(ROOT).json()[-1]["television"]["power"]
+    assert observed == {"state": "on", "can_turn_on": False, "can_turn_off": True}
+
+    off = client.post(url, json={"state": "off"}, headers=ORIGIN)
+    assert off.status_code == 200 and off.json()["confirmed"]
+    assert home["commands"] == [("/api/services/media_player/turn_off", {"entity_id": tv})]
+    assert client.post(url, json={"state": "on"}, headers=ORIGIN).status_code == 422
+    assert len(home["commands"]) == 1
+
+    home["detail_states"][tv]["attributes"]["supported_features"] = 384
+    on = client.post(url, json={"state": "on"}, headers=ORIGIN)
+    assert on.status_code == 200 and on.json()["confirmed"]
+    assert home["commands"][-1] == ("/api/services/media_player/turn_on", {"entity_id": tv})
 
 
 @pytest.mark.parametrize(("link", "video"), [

@@ -26,6 +26,8 @@ export type Device = {
   energy_history?: boolean;
   light?: Light | null;
   television?: {
+    power?: { state: "on" | "off" | null; can_turn_on: boolean; can_turn_off: boolean };
+    ambilight?: string | null;
     remote?: boolean | null;
     volume_step: boolean;
     muted: boolean | null;
@@ -90,7 +92,7 @@ export const detailsCopy = {
     failed: "Nie udało się odczytać historii.", choose: "Wybierz urządzenie.", time: "Czas",
     value: "Wartość", measure: "Pomiar", state: "Stan", mode: "Tryb pracy", customColor: "Własny kolor", cameraStatus: "Praca kamery", cameraUnavailable: "Home Assistant nie udostępnia obrazu z tej kamery.",
     brightness: "Jasność", color: "Kolor", temperature: "Temperatura barwowa", unavailable: "Niedostępne",
-    pending: "Zmiana w toku…", chart: "Trend PM2.5", retry: "Ponów",
+    pending: "Zmiana w toku…", chart: "Trend PM2.5", lightActivity: "Aktywność światła", retry: "Ponów",
     metrics: { pm25: "PM2.5", filter_life: "Pozostało filtra",
       filter_used: "Czas użycia filtra", filter_left: "Pozostały czas pracy filtra" },
     modes: { Auto: "Automatyczny", Sleep: "Nocny", Manual: "Ręczny", Day: "Dzień", Color: "Kolor",
@@ -126,7 +128,7 @@ export const detailsCopy = {
     failed: "History could not be loaded.", choose: "Choose a device.", time: "Time",
     value: "Value", measure: "Reading", state: "State", mode: "Mode", customColor: "Custom color", cameraStatus: "Camera operation", cameraUnavailable: "Home Assistant has no video feed for this camera.",
     brightness: "Brightness", color: "Color", temperature: "Color temperature", unavailable: "Unavailable",
-    pending: "Applying…", chart: "PM2.5 trend", retry: "Retry",
+    pending: "Applying…", chart: "PM2.5 trend", lightActivity: "Light activity", retry: "Retry",
     metrics: { pm25: "PM2.5", filter_life: "Filter life",
       filter_used: "Filter usage", filter_left: "Filter time remaining" },
     modes: { Auto: "Auto", Sleep: "Sleep", Manual: "Manual" },
@@ -160,7 +162,7 @@ export const detailsCopy = {
     failed: "Der Verlauf konnte nicht geladen werden.", choose: "Gerät auswählen.", time: "Zeit",
     value: "Wert", measure: "Messwert", state: "Zustand", mode: "Modus", customColor: "Eigene Farbe", cameraStatus: "Kamerabetrieb", cameraUnavailable: "Home Assistant stellt kein Bild für diese Kamera bereit.",
     brightness: "Helligkeit", color: "Farbe", temperature: "Farbtemperatur", unavailable: "Nicht verfügbar",
-    pending: "Wird angewendet…", chart: "PM2.5-Verlauf", retry: "Erneut versuchen",
+    pending: "Wird angewendet…", chart: "PM2.5-Verlauf", lightActivity: "Lichtaktivität", retry: "Erneut versuchen",
     metrics: { pm25: "PM2.5", filter_life: "Filterlebensdauer",
       filter_used: "Filternutzung", filter_left: "Verbleibende Filterzeit" },
     modes: { Auto: "Automatisch", Sleep: "Nacht", Manual: "Manuell", Day: "Tag", Color: "Farbe",

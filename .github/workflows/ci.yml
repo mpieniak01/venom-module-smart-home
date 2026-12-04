@@ -1,4 +1,4 @@
-name: Smart Home CI
+name: Smart Life CI
 
 on:
   pull_request:
@@ -20,17 +20,17 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: mpieniak01/Venom
-          ref: main
+          ref: ${{ github.event_name == 'pull_request' && vars.VENOM_CORE_PR_REF || 'main' }}
           path: venom-core
           persist-credentials: false
       - uses: actions/checkout@v5
         with:
-          path: venom-core/modules/venom-module-smart-home
+          path: venom-core/modules/venom-module-smart-life
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
-      - working-directory: venom-core/modules/venom-module-smart-home
+      - working-directory: venom-core/modules/venom-module-smart-life
         run: |
           python -m pip install -e ".[dev]" pydantic-settings
           make pr-fast check-new-code-coverage
@@ -43,12 +43,12 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: mpieniak01/Venom
-          ref: main
+          ref: ${{ github.event_name == 'pull_request' && vars.VENOM_CORE_PR_REF || 'main' }}
           path: venom-core
           persist-credentials: false
       - uses: actions/checkout@v5
         with:
-          path: venom-core/modules/venom-module-smart-home
+          path: venom-core/modules/venom-module-smart-life
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:
@@ -61,4 +61,4 @@ jobs:
           node scripts/prepare-optional-module-node-paths.mjs
           node scripts/generate-optional-modules.mjs
           ./node_modules/.bin/tsc --noEmit
-          node --import tsx --import ./tests/component-test-setup.ts --test ../modules/venom-module-smart-home/tests/*.mjs
+          node --import tsx --import ./tests/component-test-setup.ts --test ../modules/venom-module-smart-life/tests/*.mjs

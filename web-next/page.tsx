@@ -1,12 +1,14 @@
 "use client";
 
-import { Camera, CheckCircle2, Fan, Lightbulb, Plug, RefreshCw, Tv, WifiOff } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Camera, CheckCircle2, ChevronDown, Fan, Lightbulb, Plug, RefreshCw, Tv, WifiOff } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useLanguage } from "@/lib/i18n";
 
+import { activityCopy, type ActivityPeriod } from "./activity-data";
+import { ActivityView } from "./activity-view";
 import { readConnectionIssue, type ConnectionIssue } from "./connection";
 
 import { LightDetails, PurifierDetails, VacuumActions, VacuumMode } from "./device-details";
@@ -18,11 +20,14 @@ import { Scenes } from "./scenes";
 import { TelevisionDetails } from "./television";
 import { TelevisionRemote } from "./television-remote";
 
-const tabs = ["devices", "history", "scenes"] as const;
+const homeTabs = ["devices", "history", "scenes"] as const;
+const areas = ["home", "activity"] as const;
+type HomeTab = (typeof homeTabs)[number];
+type Area = (typeof areas)[number];
 
 const messages = {
   pl: {
-    refresh: "Odśwież", loading: "Sprawdzam połączenie z Home Assistantem…",
+    homeHistory: "Historia domu", controls: "Sterowanie", refresh: "Odśwież", loading: "Sprawdzam połączenie z Home Assistantem…",
     pending: "Oczekiwanie na potwierdzenie zmiany stanu.",
     accepted: "Home Assistant przyjął polecenie.",
     online: "Home Assistant · online",
@@ -40,7 +45,7 @@ const messages = {
       returning: "Wraca do bazy", error: "Błąd" },
   },
   en: {
-    refresh: "Refresh", loading: "Checking the connection to Home Assistant…",
+    homeHistory: "Home history", controls: "Controls", refresh: "Refresh", loading: "Checking the connection to Home Assistant…",
     pending: "Waiting for state confirmation.",
     accepted: "Home Assistant accepted the command.",
     online: "Home Assistant · online",
@@ -58,7 +63,7 @@ const messages = {
       returning: "Returning to base", error: "Error" },
   },
   de: {
-    refresh: "Aktualisieren", loading: "Verbindung zu Home Assistant wird geprüft…",
+    homeHistory: "Hausverlauf", controls: "Steuerung", refresh: "Aktualisieren", loading: "Verbindung zu Home Assistant wird geprüft…",
     pending: "Warte auf Bestätigung des Gerätestatus.",
     accepted: "Home Assistant hat den Befehl angenommen.",
     online: "Home Assistant · online",
@@ -81,11 +86,20 @@ export default function SmartHomePage() {
   const { language } = useLanguage();
   const copy = messages[language as keyof typeof messages] ?? messages.en;
   const details = detailsCopy[language as keyof typeof detailsCopy] ?? detailsCopy.en;
-  const [tab, setTab] = useState<(typeof tabs)[number]>("devices");
+  const activity = activityCopy(language);
+  const [homeTab, setHomeTab] = useState<HomeTab>("devices");
+  const [area, setArea] = useState<Area>("home");
+  const [activityEnabled, setActivityEnabled] = useState(false);
+  const [activityPeriod, setActivityPeriod] = useState<ActivityPeriod>("7d");
+  const [activityRevision, setActivityRevision] = useState(0);
+  const tab = area === "activity" ? "activity" : homeTab;
   const [historyDevice, setHistoryDevice] = useState("");
+  const [expandedDevice, setExpandedDevice] = useState<string>();
   const [period, setPeriod] = useState<Period>("24h");
   const [historyRevision, setHistoryRevision] = useState(0);
-  const tabsRef = useRef<Array<HTMLButtonElement | null>>([]);
+  const tabListRef = useRef<HTMLDivElement>(null);
+  const tabsRef = useRef<Partial<Record<HomeTab, HTMLButtonElement | null>>>({});
+  const areaRef = useRef<Partial<Record<Area, HTMLButtonElement | null>>>({});
   const [devices, setDevices] = useState<Device[]>();
   const [refreshing, setRefreshing] = useState(false);
   const [issue, setIssue] = useState<ConnectionIssue>();
@@ -94,6 +108,43 @@ export default function SmartHomePage() {
   const refreshRequest = useRef<AbortController | null>(null);
   const submitting = useRef(false);
   const queuedRefresh = useRef(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(api + "/activity/capabilities", { cache: "no-store", signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) return;
+        const capability = await response.json() as { enabled?: boolean } | null;
+        if (!controller.signal.aborted) setActivityEnabled(capability?.enabled === true);
+      }).catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (area !== "home") return;
+    const list = tabListRef.current;
+    const button = tabsRef.current[homeTab];
+    if (!button || !list) return;
+
+    const revealTab = () => {
+      const left = button.offsetLeft;
+      const right = left + button.offsetWidth;
+      if (left < list.scrollLeft) list.scrollLeft = left;
+      else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth;
+    };
+
+    revealTab();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(revealTab);
+    observer.observe(list);
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [area, homeTab]);
+
+  function selectTab(next: HomeTab, focus = false) {
+    setHomeTab(next);
+    if (focus) tabsRef.current[next]?.focus({ preventScroll: true });
+  }
 
   const refresh = useCallback(async function refresh(manual = false, live = false) {
     if (submitting.current || refreshRequest.current) {
@@ -230,44 +281,154 @@ export default function SmartHomePage() {
     }
   }
 
+  const allDevices = devices ?? [];
+  const devicesById = new Map(allDevices.map(device => [device.entity_id, device]));
+  const groupedAmbilight = new Set(allDevices.map(device => device.television?.ambilight));
+  const visibleDevices = allDevices.filter(device => !groupedAmbilight.has(device.entity_id));
+  const primaryTv = visibleDevices.length > 2 ? visibleDevices.find(device => device.television) : undefined;
+  const deviceRows = Math.ceil((visibleDevices.length - 1) / 2);
+
   return (
-    <main className="space-y-6 p-4 sm:p-8">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-3xl font-semibold text-theme-primary">Smart Home</h1>
-        <Button type="button" variant="outline" onClick={() => {
+    <section aria-labelledby="smart-home-heading" className="space-y-3 sm:space-y-6 sm:p-8">
+      <style>{`
+        [data-smart-home-range-track] {
+          inset-inline: 0;
+        }
+        @media (width >= 64rem) {
+          [data-smart-home-status] {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.75rem;
+            min-block-size: 2lh;
+          }
+          [data-smart-home-status] > p {
+            margin-block: 0;
+          }
+          [data-smart-home-tv-feedback] {
+            min-block-size: 2lh;
+          }
+          [data-smart-home-device-grid] {
+            align-items: start;
+            gap: 1rem;
+          }
+          [data-smart-home-device-grid] > article {
+            min-height: 0;
+          }
+          [data-smart-home-range-track] {
+            height: 10px;
+            outline: 1px solid color-mix(in srgb, var(--text-secondary) 45%, transparent);
+          }
+        }
+        @media (width >= 80rem) {
+          [data-smart-home-primary-tv] {
+            grid-column: 3;
+            grid-row: 1 / span var(--smart-home-device-rows);
+          }
+        }
+        @media (width < 64rem) {
+          [data-smart-home-device-heading] {
+            flex-direction: row-reverse;
+            flex-wrap: nowrap;
+            min-height: 2.75rem;
+          }
+          [data-smart-home-device-actions] {
+            flex: 0 0 auto;
+            flex-direction: row-reverse;
+          }
+          [data-smart-home-device-heading] h2,
+          [data-smart-home-device-heading] h2 button {
+            text-align: right;
+          }
+          [data-smart-home-range-label] {
+            flex-direction: row-reverse;
+            justify-content: flex-end;
+          }
+          [data-smart-home-device-label] {
+            order: -1;
+          }
+          [data-smart-home-light-controls] {
+            margin-inline: -0.25rem;
+            padding-inline: 0.25rem;
+          }
+          [data-smart-home-range-track] {
+            height: 10px;
+          }
+        }
+      `}</style>
+      <header className="flex items-center justify-between gap-2 sm:gap-4">
+        <h1 id="smart-home-heading" className="text-2xl font-semibold text-theme-primary sm:text-3xl">Smart Life</h1>
+        <Button type="button" variant="outline" aria-label={copy.refresh} className="h-11" onClick={() => {
+          if (tab === "activity") {
+            setActivityRevision(revision => revision + 1);
+            return;
+          }
           if (tab === "history") setHistoryRevision(revision => revision + 1);
           void refresh(true);
         }}
-          disabled={refreshing || Boolean(pending)}>
-          <RefreshCw className={refreshing ? "size-4 animate-spin" : "size-4"} aria-hidden />
-          {copy.refresh}
+          disabled={tab !== "activity" && (refreshing || Boolean(pending))}>
+          <RefreshCw className={tab !== "activity" && refreshing ? "size-4 animate-spin" : "size-4"} aria-hidden />
+          <span className="hidden lg:block">{copy.refresh}</span>
         </Button>
       </header>
-      <div role="status" className="space-y-2 text-sm text-theme-secondary">
-        <p className="flex items-start gap-2">
-          {issue ? <WifiOff className="mt-0.5 size-4 shrink-0" aria-hidden /> :
-            devices ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-500" aria-hidden /> : null}
-          {issue ? copy.issues[issue] : devices ? copy.online : copy.loading}
-        </p>
-        {!issue && feedback && <p>{copy[feedback]}</p>}
-      </div>
-      <div role="tablist" aria-label="Smart Home" className="flex gap-2 border-b border-theme pb-2">
-        {tabs.map((item, index) => (
-          <Button key={item} type="button" role="tab" id={"smart-home-tab-" + item}
-            aria-selected={tab === item} aria-controls={"smart-home-panel-" + item}
-            tabIndex={tab === item ? 0 : -1} variant={tab === item ? "secondary" : "ghost"}
-            ref={element => { tabsRef.current[index] = element; }} onClick={() => setTab(item)}
+      {activityEnabled && <div role="tablist" aria-label="Smart Life"
+        className="flex items-center gap-1">
+        {areas.map((item, index) => (
+          <Button key={item} type="button" role="tab" id={"smart-life-tab-" + item}
+            aria-selected={area === item} aria-controls={"smart-life-panel-" + item}
+            aria-label={item === "activity" ? activity.tab : undefined}
+            tabIndex={area === item ? 0 : -1} variant={area === item ? "secondary" : "ghost"}
+            className="h-11 shrink-0 px-3 sm:px-4"
+            ref={element => { areaRef.current[item] = element; }} onClick={() => setArea(item)}
             onKeyDown={event => {
-              const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 :
-                event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length :
-                event.key === "ArrowRight" ? (index + 1) % tabs.length : undefined;
-              if (next === undefined) return;
+              const next = event.key === "Home" ? areas[0] : event.key === "End" ? areas[1] :
+                event.key === "ArrowLeft" || event.key === "ArrowRight" ? areas[1 - index] : undefined;
+              if (!next) return;
               event.preventDefault();
-              setTab(tabs[next]);
-              tabsRef.current[next]?.focus();
-            }}>{item === "scenes" ? details.scenes.tab : details[item]}</Button>
+              setArea(next);
+              areaRef.current[next]?.focus({ preventScroll: true });
+            }}>{item === "home" ? "Smart Home" : (
+              <>
+                <span aria-hidden="true" className="sm:hidden">{activity.shortTab}</span>
+                <span aria-hidden="true" className="hidden sm:inline">{activity.tab}</span>
+              </>
+            )}</Button>
         ))}
-      </div>
+      </div>}
+      {activityEnabled && <section role="tabpanel" id="smart-life-panel-activity"
+        aria-labelledby="smart-life-tab-activity" hidden={area !== "activity"}>
+        {area === "activity" && <ActivityView language={language} period={activityPeriod}
+          setPeriod={setActivityPeriod} revision={activityRevision} />}
+      </section>}
+      <section id="smart-life-panel-home" role={activityEnabled ? "tabpanel" : undefined}
+        aria-labelledby={activityEnabled ? "smart-life-tab-home" : undefined}
+        className="space-y-3 sm:space-y-4" hidden={area !== "home"}>
+        {area === "home" && <div data-smart-home-status role="status" className="space-y-2 text-sm text-theme-secondary">
+          <p className="flex items-start gap-2">
+            {issue ? <WifiOff className="mt-0.5 size-4 shrink-0" aria-hidden /> :
+              devices ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-500" aria-hidden /> : null}
+            {issue ? copy.issues[issue] : devices ? copy.online : copy.loading}
+          </p>
+          {!issue && feedback && <p>{copy[feedback]}</p>}
+        </div>}
+        <div ref={tabListRef} role="tablist" aria-label="Smart Home"
+          className="relative flex min-w-0 gap-1 overflow-x-auto border-b border-theme p-1 pb-2 sm:gap-2">
+          {homeTabs.map((item, index) => (
+            <Button key={item} type="button" role="tab" id={"smart-home-tab-" + item}
+              aria-selected={homeTab === item} aria-controls={"smart-home-panel-" + item}
+              tabIndex={homeTab === item ? 0 : -1} variant={homeTab === item ? "secondary" : "ghost"}
+              className="h-11 shrink-0 px-2 sm:px-4"
+              ref={element => { tabsRef.current[item] = element; }} onClick={() => selectTab(item)}
+              onKeyDown={event => {
+                const next = event.key === "Home" ? 0 : event.key === "End" ? homeTabs.length - 1 :
+                  event.key === "ArrowLeft" ? (index + homeTabs.length - 1) % homeTabs.length :
+                  event.key === "ArrowRight" ? (index + 1) % homeTabs.length : undefined;
+                if (next === undefined) return;
+                event.preventDefault();
+                selectTab(homeTabs[next], true);
+              }}>{item === "history" ? copy.homeHistory : item === "scenes" ? details.scenes.tab : details.devices}
+            </Button>
+          ))}
+        </div>
       <section role="tabpanel" id="smart-home-panel-history" aria-labelledby="smart-home-tab-history"
         hidden={tab !== "history"}>
         {tab === "history" && <History devices={devices} deviceId={historyDevice}
@@ -280,67 +441,123 @@ export default function SmartHomePage() {
       </section>
       <section role="tabpanel" id="smart-home-panel-devices" aria-labelledby="smart-home-tab-devices"
         hidden={tab !== "devices"}>
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {devices?.map((device) => {
+      <div data-smart-home-device-grid className="grid gap-2 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3"
+        style={primaryTv ? { "--smart-home-device-rows": deviceRows } as CSSProperties : undefined}>
+        {visibleDevices.map((device) => {
+          const ambilight = devicesById.get(device.television?.ambilight ?? "");
+          const ambilightPowerAvailable = ambilight?.state === "on" || ambilight?.state === "off";
           const camera = device.device_type === "camera" || device.entity_id.startsWith("camera.");
+          const vacuum = device.entity_id.startsWith("vacuum.");
           const Icon = device.television ? Tv : camera ? Camera : device.entity_id.startsWith("light.") ? Lightbulb :
             device.entity_id.startsWith("switch.") ? Plug : Fan;
           const state = copy.states[device.state as keyof typeof copy.states] ?? device.state;
-          const powerAvailable = device.state === "on" || device.state === "off";
+          const tvPower = device.television?.power;
+          const powerState = device.television ? tvPower?.state : device.state;
+          const powerOn = powerState === "on";
+          const powerAvailable = powerOn || powerState === "off";
+          const powerSupported = !device.television || Boolean(tvPower?.can_turn_on || tvPower?.can_turn_off);
+          const powerActionAvailable = !device.television || (powerOn ? tvPower?.can_turn_off : tvPower?.can_turn_on);
+          const showPower = device.power_control && powerSupported;
           const controlDisabled = Boolean(issue || pending);
+          const hasExtraControls = Boolean(
+            (device.light && device.power_control) || device.television || vacuum || device.purifier ||
+            device.device_type === "camera"
+          );
+          const expanded = expandedDevice === device.entity_id;
+          const controlsId = "smart-home-controls-" + device.entity_id;
           return (
-            <article key={device.entity_id}
-              className="glass-panel flex min-h-36 items-start gap-4 rounded-2xl p-5">
-              <div className="min-w-0 flex-1 space-y-3">
+            <article key={device.entity_id} data-smart-home-primary-tv={device === primaryTv ? true : undefined}
+              className="glass-panel flex items-start rounded-2xl p-3 sm:min-h-36 sm:p-5">
+              <div className="min-w-0 flex-1">
                 <header className="space-y-1">
-                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                    <DeviceInfo device={device} devices={devices} copy={details} language={language} states={copy.states}
-                      icon={<Icon className={!issue && device.state === "on" ? "h-5 w-5 shrink-0 text-amber-400" : "h-5 w-5 shrink-0 text-theme-muted"} aria-hidden />}
+                  <div data-smart-home-device-heading className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    <DeviceInfo device={device} devices={allDevices} copy={details} language={language} states={copy.states}
+                      icon={<Icon className={!issue && powerOn ? "h-5 w-5 shrink-0 text-amber-400" : "h-5 w-5 shrink-0 text-theme-muted"} aria-hidden />}
                       onHistory={() => {
                         setHistoryDevice(device.entity_id);
-                        setTab("history");
-                        window.setTimeout(() => tabsRef.current[1]?.focus(), 0);
+                        selectTab("history", true);
                       }} />
-                    {device.power_control && (
-                      <Switch checked={!issue && device.state === "on"} aria-label={device.name + " · " + (camera ? details.cameraStatus : details.power)}
-                        disabled={controlDisabled || !powerAvailable}
-                        style={!issue && powerAvailable ? { opacity: 1 } : undefined}
-                        onCheckedChange={on => void submit(device, { endpoint: "power", data: { state: on ? "on" : "off" } })} />
-                    )}
-                    <VacuumActions device={device} disabled={controlDisabled} copy={details}
-                      submit={command => submit(device, command)} />
+                    <div data-smart-home-device-actions className="flex items-center gap-2">
+                      {showPower && (
+                        <Switch checked={!issue && powerOn} aria-label={device.name + " · " + (camera ? details.cameraStatus : details.power)}
+                          disabled={controlDisabled || !powerAvailable || !powerActionAvailable}
+                          style={!issue && powerAvailable && powerActionAvailable ? { opacity: 1 } : undefined}
+                          onCheckedChange={on => void submit(device, { endpoint: "power", data: { state: on ? "on" : "off" } })} />
+                      )}
+                      <VacuumActions device={device} disabled={controlDisabled} copy={details}
+                        submit={command => submit(device, command)} />
+                      {hasExtraControls && (
+                        <Button type="button" variant="ghost" icon className="h-11 w-11 px-2 lg:hidden"
+                          aria-label={device.name + " · " + copy.controls} aria-expanded={expanded}
+                          aria-controls={controlsId}
+                          onClick={() => setExpandedDevice(expanded ? undefined : device.entity_id)}>
+                          <ChevronDown className={expanded ? "size-4 rotate-180" : "size-4"} aria-hidden />
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                  {(!device.power_control || !powerAvailable) && (
+                  {!vacuum && (!showPower || !powerAvailable) && (
                     <p className="text-sm text-theme-secondary">
                       {camera && device.device_type === "camera" && details.cameraStatus + " · "}{issue ? "—" : state}
                     </p>
                   )}
                 </header>
-                {camera && device.device_type === "camera" && (
-                  <p className="rounded-lg border border-theme bg-theme-overlay p-3 text-sm text-theme-muted">
-                    {details.cameraUnavailable}
-                  </p>
-                )}
-                {device.light && device.power_control && (
-                  <LightDetails key={issue ?? device.state} light={device.light} name={device.name} devices={devices} copy={details}
-                    disabled={Boolean(issue) || device.state !== "on"} busy={Boolean(pending)}
-                    submit={command => submit(device, command)} />
-                )}
-                {device.television && (
-                  <TelevisionDetails television={device.television} disabled={controlDisabled} copy={details.television}
-                    submit={command => submit(device, command)} />
-                )}
-                {device.television?.remote != null && (
-                  <TelevisionRemote copy={details.remote} offline={Boolean(issue) || !device.television.remote}
-                    busy={Boolean(pending)}
-                    submit={command => submit(device, command)} />
-                )}
-                {device.vacuum_mode && <VacuumMode device={device} disabled={controlDisabled} copy={details}
-                  submit={command => submit(device, command)} />}
-                {device.purifier && (
-                  <PurifierDetails purifier={device.purifier} copy={details} reachable={!issue}
-                    disabled={controlDisabled || device.state !== "on"}
-                    submit={command => submit(device, command)} />
+                {hasExtraControls && (
+                  <div id={controlsId}
+                    className={`mt-2 space-y-3 sm:mt-3 ${expanded ? "" : "hidden lg:block"}`}>
+                    {camera && device.device_type === "camera" && (
+                      <p className="rounded-lg border border-theme bg-theme-overlay p-3 text-sm text-theme-muted">
+                        {details.cameraUnavailable}
+                      </p>
+                    )}
+                    {device.light && device.power_control && (
+                      <LightDetails key={issue ?? device.state} light={device.light} name={device.name} devices={allDevices} copy={details}
+                        disabled={Boolean(issue) || device.state !== "on"} busy={Boolean(pending)}
+                        submit={command => submit(device, command)} />
+                    )}
+                    {device.television && (
+                      <TelevisionDetails television={device.television} disabled={controlDisabled} copy={details.television}
+                        submit={command => submit(device, command)} />
+                    )}
+                    {device.television?.remote != null && (
+                      <TelevisionRemote copy={details.remote} offline={Boolean(issue) || !device.television.remote}
+                        busy={Boolean(pending)}
+                        submit={command => submit(device, command)} />
+                    )}
+                    {vacuum && <p className="text-sm text-theme-secondary">{issue ? "—" : state}</p>}
+                    {device.vacuum_mode && <VacuumMode device={device} disabled={controlDisabled} copy={details}
+                      submit={command => submit(device, command)} />}
+                    {device.purifier && (
+                      <PurifierDetails purifier={device.purifier} copy={details} reachable={!issue}
+                        disabled={controlDisabled || device.state !== "on"}
+                        submit={command => submit(device, command)} />
+                    )}
+                    {ambilight && (
+                      <div className="space-y-2 border-t border-theme pt-3">
+                        <div className="flex items-center gap-3">
+                          {ambilight.power_control && (
+                            <Switch checked={!issue && ambilight.state === "on"}
+                              aria-label={ambilight.name + " · " + details.power}
+                              disabled={controlDisabled || !ambilightPowerAvailable}
+                              style={!issue && ambilightPowerAvailable ? { opacity: 1 } : undefined}
+                              onCheckedChange={on => void submit(ambilight, {
+                                endpoint: "power", data: { state: on ? "on" : "off" },
+                              })} />
+                          )}
+                          <h3 className="text-sm font-semibold text-theme-primary">{ambilight.name}</h3>
+                        </div>
+                        {ambilight.state === "unavailable" && !issue && (
+                          <p className="text-xs text-theme-muted">{details.unavailable}</p>
+                        )}
+                        {ambilight.light && ambilight.power_control && (
+                          <LightDetails key={issue ?? ambilight.state} light={ambilight.light}
+                            name={ambilight.name} devices={allDevices} copy={details}
+                            disabled={Boolean(issue) || ambilight.state !== "on"} busy={Boolean(pending)}
+                            submit={command => submit(ambilight, command)} />
+                        )}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             </article>
@@ -348,6 +565,7 @@ export default function SmartHomePage() {
         })}
       </div>
       </section>
-    </main>
+      </section>
+    </section>
   );
 }

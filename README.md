@@ -1,10 +1,12 @@
-# Smart Home w Venomie
+# Smart Life w Venomie
 
-Moduł udostępnia panel `/smart-home` i pobiera bieżące stany przez lokalne API Home Assistanta pod adresem `http://127.0.0.1:8123`.
+Moduł udostępnia panel `/smart-life` i pobiera bieżące stany przez lokalne API Home Assistanta pod adresem `http://127.0.0.1:8123`.
 
 ## Codzienna obsługa
 
-W obecnej instalacji Home Assistant działa jako kontener `home-assistant` w Docker Desktop na Windowsie. Venom łączy się z jego lokalnym API. Home Assistant prowadzi integrację Xiaomi i zapisuje historię urządzeń. Jeśli zatrzymasz Docker Desktop na czas grania, Smart Home w Venomie pokaże utratę połączenia. Po wznowieniu uruchom kontener `home-assistant` i wybierz **Odśwież** w Venomie.
+W obecnej instalacji Home Assistant działa jako kontener `home-assistant` w Docker Desktop na Windowsie. Venom łączy się z jego lokalnym API. Home Assistant prowadzi integrację Xiaomi i zapisuje historię urządzeń. Przy starcie backendu z załadowanym i skonfigurowanym modułem oraz włączoną flagą `NEXT_PUBLIC_FEATURE_SMART_HOME` Venom sprawdza połączenie z Home Assistantem. Gdy API jest niedostępne, moduł uruchamia w tle istniejący kontener `home-assistant`. W Windows i WSL może też uruchomić Docker Desktop. Jeśli moduł jest wyłączony, ten etap jest pomijany. Błąd startu Dockera pozostawia Venom dostępny, a panel pokazuje stan połączenia.
+
+Home Assistant może działać i zapisywać historię po zamknięciu Venoma. Po ręcznym zatrzymaniu Dockera w trakcie pracy Venoma można przywrócić połączenie, uruchamiając kontener i wybierając **Odśwież**.
 
 | Komunikat w Smart Home | Co sprawdzić |
 | --- | --- |
@@ -16,13 +18,22 @@ W obecnej instalacji Home Assistant działa jako kontener `home-assistant` w Doc
 
 Panel odświeża stany po zdarzeniach Home Assistanta przekazywanych przez backend. Po utracie strumienia przechodzi na odczyt przez REST co 10 sekund, gdy karta jest widoczna. Przy utracie połączenia ukrywa poprzednie stany i blokuje przełączniki do udanego odczytu. Przycisk **Odśwież** pozwala sprawdzić połączenie od razu.
 
+## Sekcje panelu
+
+**Smart Home** grupuje urządzenia, historię domu i sceny. **Aktywność użytkownika**
+jest dostępna w prywatnym profilu Venoma. Stary adres panelu `/smart-home`
+prowadzi do Smart Life. Dane i dotychczasowe integracje korzystają z klucza
+`smart_home`, prefiksu API `/api/v1/smart-home` i istniejącej bazy aktywności.
+
 ## Urządzenia i historia
+
+Na telefonie główne akcje są po lewej stronie karty, a nazwa otwiera szczegóły po prawej. Strzałka rozwija sterowanie jednej karty naraz. Poziome przeciągnięcie od dowolnego miejsca na suwaku zmienia obecną wartość o wielkość ruchu. Pionowy gest nad suwakiem przewija listę.
 
 - **Urządzenia** pokazują stan i szczegóły dostępne w Home Assistancie. Przełącznik zasilania obok nazwy jest zielony, gdy urządzenie działa, i szary, gdy jest wyłączone. Na włączonym świetle ustaw jasność, wybierz próbkę RGB albo zmień temperaturę barwową. Panel reaguje od razu. W trakcie wysyłania polecenia można dalej regulować światło, a włącznik zachowuje kolor stanu zasilania. Po odpowiedzi panel wysyła najnowszą oczekującą wartość. Jasność używa skali Home Assistanta od 1 do 255 i pokazuje 100% po odczycie 255. Dla grupy z `brightness_members` panel pokazuje odczyty poszczególnych żarówek.
 - Na karcie **Oczyszczacz powietrza** można zmienić tryb oraz odczytać PM2.5, procent życia filtra, czas użycia i pozostałe dni. Lista trybów zależy od urządzenia. Wartość 0% to odczyt czujnika.
 - Karta **Monitoring** ma przełącznik pracy kamery obok nazwy. Steruje właściwością `on` w usłudze Xiaomi Camera Control. Obecna integracja Home Assistanta udostępnia ustawienia kamery bez źródła obrazu. Gniazdko oczyszczacza ma przełącznik zasilania. Odkurzacz pokazuje akcje dostępne dla bieżącego stanu, m.in. rozpoczęcie lub wznowienie sprzątania, pauzę, stop i powrót do bazy.
 - Kliknięcie nazwy urządzenia otwiera okno z odczytami i czasem ostatniej zmiany stanu. Z tego okna można przejść do historii wybranego urządzenia.
-- W zakładce **Historia** wybierz urządzenie i zakres **24 godziny** lub **7 dni**. Dla oczyszczacza lista obejmuje stan, tryb i zapisane pomiary, a wykres pokazuje trend PM2.5. Dostępność zapisów zależy od konfiguracji i retencji historii Home Assistanta. Monitoring pokazuje zdarzenia ruchu i głośnego dźwięku, H40 odczyty akumulatora, a gniazdko moc, licznik i dostępne dobowe zużycie energii.
+- W zakładce **Historia** wybierz urządzenie i zakres **24 godziny** lub **7 dni**. Dla oczyszczacza lista obejmuje stan, tryb i zapisane pomiary. Karta wykresu pokazuje trend PM2.5. Dla świateł karta aktywności przedstawia zapisane włączenia i wyłączenia, z przerwami w okresach bez odczytu. Wykres pojawia się, gdy w zakresie jest co najmniej jeden zapis stanu włączenia lub wyłączenia. Dostępność zapisów zależy od konfiguracji i retencji historii Home Assistanta. Monitoring pokazuje zdarzenia ruchu i głośnego dźwięku, H40 odczyty akumulatora, a gniazdko moc, licznik i dostępne dobowe zużycie energii.
 
 ## Decyzja architektoniczna
 
@@ -30,13 +41,13 @@ Home Assistant pozostaje centralą urządzeń, a Venom jest panelem codziennego 
 
 ## Włączenie modułu
 
-- Sklonuj to repozytorium jako `modules/venom-module-smart-home` w katalogu Venoma. Z katalogu głównego Venoma zainstaluj pakiet w środowisku backendu:
+- Sklonuj to repozytorium jako `modules/venom-module-smart-life` w katalogu Venoma. Z katalogu głównego Venoma zainstaluj pakiet w środowisku backendu:
 
   ```bash
-  .venv/bin/python -m pip install -e ./modules/venom-module-smart-home
+  .venv/bin/python -m pip install -e ./modules/venom-module-smart-life
   ```
 
-- Dopisz do listy `API_OPTIONAL_MODULES` wpis `manifest:/ścieżka/do/venom/modules/venom-module-smart-home/module.json`. Jeśli aktualizujesz Google Home Bridge, usuń z listy jego wpis i zastąp go wpisem Smart Home.
+- Dopisz do listy `API_OPTIONAL_MODULES` wpis `manifest:/ścieżka/do/venom/modules/venom-module-smart-life/module.json`. Jeśli aktualizujesz Google Home Bridge, usuń z listy jego wpis i zastąp go wpisem Smart Life.
 - Ustaw `NEXT_PUBLIC_FEATURE_SMART_HOME=true` w profilu frontendu Venoma. Po zapisaniu ustawień uruchom ponownie Venoma przez jego standardowy launcher.
 - W pliku `~/.config/venom/smart-home.token` zapisz token Home Assistanta dostępny tylko dla użytkownika backendu. Ustaw uprawnienia `600`.
 - W pliku `~/.config/venom/smart-home.json` zapisz wybrane encje.
@@ -123,14 +134,19 @@ udostępnia go lokalny komponent Titan OS, który dla Netflixa i YouTube używa 
 Dodaj poniższe obiekty do tablicy `devices` w pliku `smart-home.json`. Dopasuj nazwy
 encji do własnego rejestru Home Assistant. `app_allowlist` ogranicza wystawione aplikacje
 do podanych nazw i kolejności. Jedna lub dwie dostępne aplikacje pojawiają się jako kafelki.
+Pole `ambilight` w sekcji `television` grupuje wskazane światło w karcie telewizora.
+Encję światła nadal dodaj do `devices`, aby zachować sterowanie i historię.
+Przełącznik zasilania telewizora wymaga `power_control: true` i obsługi danej akcji przez encję w Home Assistancie.
 
 ```json
 [
   {
     "entity_id": "media_player.55pml9019_12",
     "name": "Philips TV",
+    "power_control": true,
     "television": {
       "remote": "remote.55pml9019_12",
+      "ambilight": "light.55pml9019_12_ambilight",
       "apps": "select.philips_titan_os_aplikacje_aplikacja",
       "app_allowlist": ["Netflix", "YouTube"],
       "music_script": "script.philips_titan_youtube_music",
@@ -161,6 +177,112 @@ philips_titan_youtube_music:
         media_content_id: "WKLEJ_LINK_DO_FILMU_LUB_TRANSMISJI"
 ```
 
-API Venoma używa prefiksu `/api/v1/smart-home`. Smart Home działa z komputera w profilu `secure` oraz dla operatorów na skonfigurowanym wejściu `trusted_lan`. Na telefonie podłączonym do tej samej zaufanej sieci Wi-Fi otwórz adres LAN panelu z końcówką `/smart-home`. Token Home Assistanta pozostaje w backendzie, a polecenia z LAN muszą pochodzić z tego samego originu, z którego otwarto panel.
+API Venoma używa prefiksu `/api/v1/smart-home`. Smart Home działa z komputera w profilu `secure` oraz dla operatorów na skonfigurowanym wejściu `trusted_lan`. Na telefonie podłączonym do tej samej zaufanej sieci Wi-Fi otwórz adres LAN panelu z końcówką `/smart-life`. Token Home Assistanta pozostaje w backendzie, a polecenia z LAN muszą pochodzić z tego samego originu, z którego otwarto panel.
 
 Instrukcję konfiguracji portu, dozwolonych adresów i zapory znajdziesz w [przewodniku LAN Venoma](https://github.com/mpieniak01/Venom/blob/main/docs/PL/HTTP_LAN_ACCESS.md).
+
+
+## Aktywność użytkownika
+
+Zakładka pokazuje kroki, dystans, sen, tętno, SpO₂ i kalorie aktywne. Ukończone
+treningi mają osobną listę. Kalorie całkowite, stres i tętno spoczynkowe
+pojawiają się w dodatkowych pomiarach, gdy źródło je udostępnia. Archiwum Mi
+Fitness, lokalne próbki i bieżąca synchronizacja mają osobne serie. Dzień z
+końca eksportu albo z bieżącej próbki może obejmować tylko część doby.
+
+Aby włączyć zakładkę, ustaw `VENOM_SMART_HOME_ACTIVITY_ENABLED=1` w środowisku
+backendu. Wracaj do niej przez lokalne wejście Venoma w profilu `secure`.
+Wejście `trusted_lan`, w tym jego adres loopback, zachowuje dostęp do urządzeń
+Smart Home, a zakładkę osobistą pokazuje tylko prywatne wejście. Strefę osi
+czasowej można ustawić przez `VENOM_SMART_HOME_ACTIVITY_TIMEZONE`.
+Domyślną wartością jest `Europe/Warsaw`.
+
+Z katalogu głównego Venoma uruchom najpierw podgląd importu.
+
+```bash
+PYTHONPATH=modules/venom-module-smart-life .venv/bin/python -m venom_module_smart_home.activity_import archive /ścieżka/do/MiFitness --dry-run
+PYTHONPATH=modules/venom-module-smart-life .venv/bin/python -m venom_module_smart_home.activity_import health-connect /ścieżka/do/próbki.json --dry-run
+```
+
+Po sprawdzeniu liczby poprawnych wierszy powtórz wybrane polecenie bez
+`--dry-run`. Użyj tego samego profilu i przestrzeni `STORAGE_PREFIX` co backend.
+Moduł zapisuje dane w `data/modules/<scope>/smart_home/activity.sqlite3`.
+Ponowny import tego samego wejścia zachowuje liczbę rekordów. Źródłowe pliki
+można trzymać poza katalogiem repozytorium.
+
+Import pliku Health Connect obsługuje kroki, sen, tętno i SpO₂. Moduł pobiera
+wykresy po wejściu w zakładkę i korzysta z osobnej bazy, więc historia aktywności
+działa również podczas przerwy w Home Assistant.
+
+### Skąd pochodzą dane aktywności
+
+| Skąd | Co płynie do Venoma |
+| --- | --- |
+| Zegarek Xiaomi przez Mi Fitness | Mi Fitness odbiera pomiary zegarka i zapisuje wybrane dane w Health Connect. W próbie potwierdziliśmy sen z fazami, tętno i SpO₂ od Mi Fitness. |
+| Telefon z Androidem | Telefon dokłada własne wpisy aktywności. Na Xiaomi 14T zarówno telefon, jak i Mi Fitness zapisywały kroki i kalorie aktywne. Sprawdzony dystans pochodził z telefonu. |
+| Health Connect przez Life Dashboard | Health Connect wylicza sumy dobowe według priorytetów źródeł. Life Dashboard przekazuje je do Venoma razem z wybranymi pomiarami i sesjami. Venom pokazuje nazwę Mi Fitness przy pomiarach, których źródło potwierdzają metadane. |
+| Archiwum Mi Fitness i import próbki | Pliki zachowują dane dostępne w momencie eksportu. Venom pokazuje je obok bieżącej synchronizacji, również gdy serie obejmują ten sam dzień. |
+
+Venom pokazuje sumę dobową z Health Connect jako osobną serię. Gdy telefon i
+zegarek zapiszą kroki w tym samym czasie, Health Connect stosuje priorytet
+źródeł. Odczyty zapisane w różnych przedziałach mogą wejść do tej samej sumy.
+Panel pokazuje historię z importów obok niej, bez dodawania wartości z kilku
+serii. [Zasady sumowania w Health Connect](https://github.com/owen282000/life-dashboard-companion-app/blob/1.36.0/docs/webhook.md#daily-totals)
+
+### Automatyczna synchronizacja z telefonu
+
+Life Dashboard Companion czyta dane z Android Health Connect i wysyła je
+bezpośrednio przez HTTPS. Venom zapisuje sumy dobowe kroków, dystansu, kalorii
+aktywnych i kalorii całkowitych. Odbiera też pojedyncze pomiary tętna i SpO₂,
+sesje i fazy snu oraz ukończone treningi. Jeśli aplikacja raportuje dystans lub
+kalorie dla konkretnego treningu, Venom pokazuje je w jego szczegółach.
+
+Odbiornik przetwarza korekty sum dobowych, pomiarów i usunięć według
+licznika wysyłek w obrębie jednej instalacji aplikacji. Opóźniona dostawa
+może uzupełnić brakujące pomiary i dni. Wykresy dobowe pokazują bieżący dzień jako niepełny i podają
+czas ostatniej synchronizacji. Dostępność pomiarów zależy od danych
+zapisanych w Health Connect przez aplikacje na telefonie.
+[Format i zasady wysyłki Life Dashboard](https://github.com/owen282000/life-dashboard-companion-app/blob/1.36.0/docs/webhook.md)
+
+Odbiornik działa jako osobny proces z jednym adresem do zapisu. Użyj tego samego
+katalogu roboczego i profilu przechowywania co backend Venoma. Przykład lokalny
+używa certyfikatu TLS z adresem loopback w SAN.
+
+```bash
+mkdir -p ~/.config/venom
+(umask 077; set -o noclobber; openssl rand -hex 32 > ~/.config/venom/activity-sync.secret)
+export VENOM_SMART_HOME_ACTIVITY_SYNC_SECRET_FILE="$HOME/.config/venom/activity-sync.secret"
+PYTHONPATH=modules/venom-module-smart-life .venv/bin/python -m uvicorn \
+  venom_module_smart_home.api.activity_sync:create_app --factory \
+  --host 127.0.0.1 --port 8899 --no-proxy-headers \
+  --ssl-certfile /ścieżka/do/cert.pem --ssl-keyfile /ścieżka/do/key.pem
+```
+
+Dla telefonu udostępnij port odbiornika w prywatnej sieci i użyj adresu HTTPS
+zgodnego z certyfikatem. Przy certyfikacie własnym potwierdź jego odcisk w
+ustawieniach **Server certificates** aplikacji. W zakładce **Health** włącz
+**Daily totals in payload** i wybierz metryki, które chcesz wysyłać. Dla tętna
+i SpO₂ wybierz domyślne **Every record**, które zachowuje identyfikatory
+pomiarów potrzebne do aktualizacji i usuwania. Dodaj adres kończący się na
+`/api/v1/smart-home/activity/sync`.
+Wklej tekst sekretu w ustawienie **Signing secret** danego adresu i wykonaj
+**Send test**. Potem uruchom synchronizację danych. **Send history** może
+uzupełnić wcześniejsze dni dostępne dla aplikacji. Przy wyłączonym PC aplikacja
+kolejkuje nieudane wysyłki w granicach pojemności swojej kolejki.
+[Konfiguracja podpisu i certyfikatu](https://github.com/owen282000/life-dashboard-companion-app/blob/main/docs/webhook.md#the-request)
+
+Odbiornik jest przeznaczony dla jednej instalacji Life Dashboard. Po zmianie
+telefonu albo reinstalacji aplikacji ustaw nowy sekret podpisu i zwiększ
+`VENOM_SMART_HOME_ACTIVITY_SYNC_GENERATION` w środowisku odbiornika, na
+przykład z domyślnego `0` do `1`. Zrestartuj odbiornik i zapisz nowy sekret
+w telefonie. Zachowasz dotychczasową historię, a licznik nowej instalacji
+będzie mógł rozpocząć się od początku.
+
+
+## Sprawdzanie powiązanych zmian Venoma w CI
+
+CI modułu domyślnie pobiera gałąź `main` Venoma. Gdy otwarty PR modułu
+zależy od osobnego PR-u Venoma, maintainer może ustawić zmienną repozytorium
+`VENOM_CORE_PR_REF` na pełny SHA testowanego commita hosta. Zmienna jest
+używana w przebiegach PR. Po scaleniu odpowiednich zmian w Venomie usuń ją,
+aby następne PR-y znów sprawdzały aktualną gałąź `main`.
