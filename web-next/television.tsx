@@ -33,6 +33,10 @@ export function TelevisionDetails({ television, disabled, copy, submit }: {
   const app = television.apps.includes(selectedApp) ? selectedApp : "";
   const launching = launchStatus === "launching";
 
+  function changeVolume(data: Extract<DeviceCommand, { endpoint: "television" }>["data"]) {
+    if (!disabled) void submit({ endpoint: "television", data });
+  }
+
   async function launch(option: string) {
     if (!option || disabled || launching) return;
     setLaunchStatus("launching");
@@ -44,19 +48,22 @@ export function TelevisionDetails({ television, disabled, copy, submit }: {
       <div className="flex flex-wrap gap-2">
         {television.volume_step && (
           <>
-            <Button type="button" variant="outline" size="sm" disabled={disabled}
-              onClick={() => void submit({ endpoint: "television", data: { action: "volume_down" } })}>
+            <Button type="button" variant="outline" size="sm" aria-disabled={disabled}
+              className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+              onClick={() => changeVolume({ action: "volume_down" })}>
               <Volume1 aria-hidden />{copy.down}
             </Button>
-            <Button type="button" variant="outline" size="sm" disabled={disabled}
-              onClick={() => void submit({ endpoint: "television", data: { action: "volume_up" } })}>
+            <Button type="button" variant="outline" size="sm" aria-disabled={disabled}
+              className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+              onClick={() => changeVolume({ action: "volume_up" })}>
               <Volume2 aria-hidden />{copy.up}
             </Button>
           </>
         )}
         {muted !== null && (
-          <Button type="button" variant="outline" size="sm" disabled={disabled}
-            onClick={() => void submit({ endpoint: "television", data: { action: "mute", muted: !muted } })}>
+          <Button type="button" variant="outline" size="sm" aria-disabled={disabled}
+            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+            onClick={() => changeVolume({ action: "mute", muted: !muted })}>
             <VolumeX aria-hidden />{muted ? copy.unmute : copy.mute}
           </Button>
         )}
@@ -97,7 +104,7 @@ export function TelevisionDetails({ television, disabled, copy, submit }: {
               </Button>
             </form>
           )}
-          <p role="status" className="min-h-5 text-sm text-theme-secondary">
+          <p data-smart-home-tv-feedback role="status" className="min-h-5 text-sm text-theme-secondary">
             {launchStatus && copy[launchStatus]}
           </p>
         </div>
@@ -150,7 +157,7 @@ function YouTubeLink({ copy, disabled, submit }: {
           className="min-h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-60">
           {copy.play}
         </Button>
-        {status && <p role="status" className="text-sm text-theme-secondary">{copy[status]}</p>}
+        <p data-smart-home-tv-feedback role="status" className="text-sm text-theme-secondary">{status && copy[status]}</p>
       </form>
     </details>
   );

@@ -363,11 +363,13 @@ test("TV sends only its supported controls and shows Home Assistant acceptance",
   const television = { volume_step: true, muted: false, apps: ["Netflix", "YouTube"], music: true };
   const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
   const commands = [];
+  const firstVolume = Promise.withResolvers();
   t.mock.method(globalThis, "fetch", async (path, options) => {
     if (path.endsWith("/devices")) return Response.json([tv]);
     assert.match(path, /media_player\.philips\/television$/);
     const command = JSON.parse(options.body);
     commands.push(command);
+    if (commands.length === 1) await firstVolume.promise;
     if (command.action === "mute") {
       return Response.json({ device: { ...tv, television: { ...television, muted: true } }, confirmed: true });
     }
@@ -375,8 +377,18 @@ test("TV sends only its supported controls and shows Home Assistant acceptance",
   });
 
   render(createElement(SmartHomePage));
-  fireEvent.click(await screen.findByRole("button", { name: "Głośniej" }));
+  const volumeUp = await screen.findByRole("button", { name: "Głośniej" });
+  volumeUp.focus();
+  fireEvent.click(volumeUp);
+  assert.equal(volumeUp.getAttribute("aria-disabled"), "true");
+  assert.equal(volumeUp.disabled, false);
+  assert.equal(document.activeElement, volumeUp);
+  fireEvent.click(volumeUp);
+  assert.deepEqual(commands, [{ action: "volume_up" }]);
+  firstVolume.resolve();
   await screen.findByText("Home Assistant przyjął polecenie.");
+  assert.equal(volumeUp.getAttribute("aria-disabled"), "false");
+  assert.equal(document.activeElement, volumeUp);
   const apps = screen.getByRole("group", { name: "Aplikacja TV" });
   assert.equal(within(apps).getAllByRole("button").length, 2);
   assert.ok(within(apps).getByRole("button", { name: "YouTube", exact: true }));
@@ -386,7 +398,7 @@ test("TV sends only its supported controls and shows Home Assistant acceptance",
   fireEvent.click(netflix);
   await waitFor(() => assert.deepEqual(commands.at(-1), { action: "app", option: "Netflix" }));
   assert.equal(document.activeElement, netflix);
-  await waitFor(() => assert.equal(screen.getByRole("button", { name: "Wycisz" }).disabled, false));
+  await waitFor(() => assert.equal(screen.getByRole("button", { name: "Wycisz" }).getAttribute("aria-disabled"), "false"));
   fireEvent.click(screen.getByRole("button", { name: "Wycisz" }));
   await screen.findByRole("button", { name: "Wyłącz wyciszenie" });
   fireEvent.click(screen.getByRole("button", { name: "Włącz muzykę z YouTube" }));

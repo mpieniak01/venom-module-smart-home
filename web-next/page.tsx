@@ -245,6 +245,18 @@ export default function SmartHomePage() {
           inset-inline: 0;
         }
         @media (width >= 64rem) {
+          [data-smart-home-status] {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.75rem;
+            min-block-size: 2lh;
+          }
+          [data-smart-home-status] > p {
+            margin-block: 0;
+          }
+          [data-smart-home-tv-feedback] {
+            min-block-size: 2lh;
+          }
           [data-smart-home-device-grid] {
             align-items: start;
             gap: 1rem;
@@ -304,7 +316,7 @@ export default function SmartHomePage() {
           <span className="hidden lg:block">{copy.refresh}</span>
         </Button>
       </header>
-      <div role="status" className="space-y-2 text-sm text-theme-secondary">
+      <div data-smart-home-status role="status" className="space-y-2 text-sm text-theme-secondary">
         <p className="flex items-start gap-2">
           {issue ? <WifiOff className="mt-0.5 size-4 shrink-0" aria-hidden /> :
             devices ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-500" aria-hidden /> : null}
