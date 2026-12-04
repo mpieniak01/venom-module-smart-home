@@ -201,9 +201,18 @@ W instalacji dev na porcie `3300` użyj na PC
 pod adresem LAN komputera. Oba adresy korzystają z tej samej instancji Venoma,
 tego samego API i tej samej bazy. Dostęp wynika z profilu Venoma.
 
-Widoczna zakładka odświeża się co 30 sekund i po powrocie do panelu. Nowe
-pomiary pojawiają się po synchronizacji telefonu. Strefę osi czasowej można
-ustawić przez `VENOM_SMART_HOME_ACTIVITY_TIMEZONE`, domyślnie `Europe/Warsaw`.
+Filtr **Bieżące / Wszystkie / Archiwum** obejmuje karty, wykresy, tabele,
+sesje snu i treningi. **Bieżące** pokazuje dostawy Life Dashboard z Health
+Connect, a **Archiwum** dane z archiwum Mi Fitness. Domyślne **Wszystkie**
+obejmuje także wcześniejsze importy jako osobne źródła.
+
+Widoczna zakładka odświeża się co 30 sekund i po powrocie do panelu. Nagłówek
+pokazuje osobno ostatni pomiar w bazie, ostatnią dostawę z telefonu i ostatni
+udany odczyt panelu. Po błędzie odświeżenia panel oznacza dane z ostatniego
+udanego odczytu. Nowe pomiary pojawiają się po synchronizacji telefonu.
+Strefę osi czasowej można ustawić przez `VENOM_SMART_HOME_ACTIVITY_TIMEZONE`,
+domyślnie `Europe/Warsaw`. Podczas oglądania Aktywności panel wstrzymuje
+odczyty urządzeń i wznawia je po powrocie do Smart Home.
 
 Z katalogu głównego Venoma uruchom najpierw podgląd importu.
 

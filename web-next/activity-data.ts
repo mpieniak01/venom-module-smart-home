@@ -1,6 +1,8 @@
 export const activityPeriods = ["24h", "7d", "30d", "90d", "all"] as const;
 export type ActivityPeriod = (typeof activityPeriods)[number];
 export type ActivitySource = "archive" | "mi_fitness" | "android" | "health_connect";
+export const activitySourceFilters = ["live", "all", "archive"] as const;
+export type ActivitySourceFilter = (typeof activitySourceFilters)[number];
 type ActivityProvenance = { source: ActivitySource; writer?: "mi_fitness" };
 
 export const mainMetrics = ["steps", "distance", "sleep", "heart_rate", "spo2", "active_calories"] as const;
@@ -58,7 +60,11 @@ const messages = {
   pl: {
     tab: "Aktywność użytkownika", shortTab: "Aktywność", range: "Zakres aktywności", loading: "Wczytywanie danych…",
     error: "Nie udało się odczytać danych aktywności.", retry: "Spróbuj ponownie",
-    empty: "Brak danych w wybranym zakresie.", noLive: "Dane archiwalne", latest: "Ostatni pomiar", imported: "Ostatni import", synced: "Ostatnia synchronizacja z telefonu",
+    empty: "Brak danych dla wybranego okresu i źródła.", latest: "Ostatni pomiar w bazie",
+    synced: "Ostatnia synchronizacja z telefonu", lastRead: "Ostatni odczyt panelu", noSync: "Brak dostawy", imported: "Ostatni import",
+    stale: "Błąd odświeżania. Wyświetlam dane z ostatniego udanego odczytu.",
+    denied: "Ten adres panelu nie ma dostępu do danych aktywności.",
+    filterSource: "Źródło aktywności", sourceFilters: { live: "Bieżące", all: "Wszystkie", archive: "Archiwum" },
     details: "Pokaż dane", time: "Czas", source: "Źródło", value: "Wartość", noValue: "Brak pomiaru",
     partial: "Niepełny okres", coverage: "Dni z danymi", daySamples: "Liczba próbek",
     perMonth: "Według miesięcy", perDay: "Według dni", raw: "Odczyty", perHour: "Według godzin",
@@ -79,7 +85,11 @@ const messages = {
   en: {
     tab: "User activity", shortTab: "Activity", range: "Activity range", loading: "Loading activity…",
     error: "Activity data could not be loaded.", retry: "Try again",
-    empty: "No data in the selected range.", noLive: "Archive data", latest: "Latest measurement", imported: "Latest import", synced: "Last sync from phone",
+    empty: "No data for the selected range and source.", latest: "Latest stored measurement",
+    synced: "Last sync from phone", lastRead: "Last successful panel read", noSync: "No delivery yet", imported: "Latest import",
+    stale: "Refresh failed. Showing data from the last successful read.",
+    denied: "This panel address cannot access activity data.",
+    filterSource: "Activity source", sourceFilters: { live: "Live", all: "All sources", archive: "Archive" },
     details: "Show data", time: "Time", source: "Source", value: "Value", noValue: "No measurement",
     partial: "Partial period", coverage: "Days with data", daySamples: "Sample count",
     perMonth: "By month", perDay: "By day", raw: "Readings", perHour: "By hour",
@@ -100,7 +110,11 @@ const messages = {
   de: {
     tab: "Nutzeraktivität", shortTab: "Aktivität", range: "Zeitraum", loading: "Aktivitätsdaten werden geladen…",
     error: "Aktivitätsdaten konnten nicht geladen werden.", retry: "Erneut versuchen",
-    empty: "Keine Daten im gewählten Zeitraum.", noLive: "Archivdaten", latest: "Letzte Messung", imported: "Letzter Import", synced: "Letzte Synchronisierung vom Handy",
+    empty: "Keine Daten für den gewählten Zeitraum und die Quelle.", latest: "Letzte gespeicherte Messung",
+    synced: "Letzte Synchronisierung vom Handy", lastRead: "Letzter erfolgreicher Abruf", noSync: "Noch keine Übertragung", imported: "Letzter Import",
+    stale: "Aktualisierung fehlgeschlagen. Die Daten stammen vom letzten erfolgreichen Abruf.",
+    denied: "Diese Panel-Adresse hat keinen Zugriff auf die Aktivitätsdaten.",
+    filterSource: "Aktivitätsquelle", sourceFilters: { live: "Aktuell", all: "Alle Quellen", archive: "Archiv" },
     details: "Daten anzeigen", time: "Zeit", source: "Quelle", value: "Wert", noValue: "Keine Messung",
     partial: "Unvollständiger Zeitraum", coverage: "Tage mit Daten", daySamples: "Anzahl der Messungen",
     perMonth: "Nach Monat", perDay: "Nach Tag", raw: "Messwerte", perHour: "Nach Stunde",

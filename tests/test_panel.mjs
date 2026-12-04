@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import Chart from "chart.js/auto";
 import { createElement } from "react";
 
 const { default: SmartHomePage } = createRequire(import.meta.url)(
@@ -728,6 +729,187 @@ test("refreshes visible activity when the browser returns to the panel", async (
   assert.ok(await steps.findByText("301"));
   fireEvent(document, new Event("visibilitychange"));
   assert.ok(await steps.findByText("302"));
+});
+
+test("applies the activity source to values, tables and workouts without another request", async (t) => {
+  t.after(cleanup);
+  let reads = 0;
+  t.mock.method(globalThis, "fetch", async path => {
+    if (path.endsWith("/devices")) return Response.json([]);
+    if (path.endsWith("/activity/capabilities")) return Response.json({ enabled: true });
+    reads += 1;
+    const payload = await activityResponse("7d", 300).json();
+    const [android] = payload.series;
+    for (const [source, value] of [["health_connect", 351], ["archive", 81]]) {
+      payload.series.push({
+        ...android, source, points: [{ ...android.points[0], value }],
+        latest: { ...android.latest, value },
+      });
+    }
+    const [walk] = payload.workouts;
+    payload.workouts.push({ ...walk, source: "archive", title: "Spacer z archiwum" });
+    payload.sleep_sessions = [["health_connect", 17], ["archive", 22]].map(([source, score]) => ({
+      source, score, start: "2026-12-03T00:00:00Z", end: "2026-12-03T07:00:00Z", value: 420, stages: [],
+    }));
+    return Response.json(payload);
+  });
+
+  render(createElement(SmartHomePage));
+  fireEvent.click(await screen.findByRole("tab", { name: "Aktywność użytkownika" }));
+  const steps = within(await screen.findByRole("region", { name: "Kroki" }));
+  const filter = screen.getByRole("combobox", { name: "Źródło aktywności" });
+  assert.equal(filter.value, "all");
+  assert.ok(screen.getByText("Spacer z archiwum"));
+
+  fireEvent.change(filter, { target: { value: "live" } });
+  assert.ok(steps.getByText("351"));
+  assert.equal(steps.queryByText("Próbka Androida"), null);
+  fireEvent.click(steps.getByText("Pokaż dane"));
+  const table = within(await steps.findByRole("table"));
+  assert.ok(table.getByText("351"));
+  assert.equal(table.queryByText("123"), null);
+  const sleep = within(screen.getByRole("region", { name: "Sen" }));
+  assert.ok(sleep.getByText(/^Health Connect ·/));
+  assert.equal(sleep.queryByText(/^Archiwum Mi Fitness ·/), null);
+  assert.equal(screen.queryByText("Spacer z archiwum"), null);
+
+  fireEvent.change(filter, { target: { value: "archive" } });
+  assert.ok(steps.getByRole("img", { name: "Kroki" }));
+  assert.ok(await table.findByText("81"));
+  assert.equal(table.queryByText("351"), null);
+  assert.ok(sleep.getByText(/^Archiwum Mi Fitness ·/));
+  assert.equal(sleep.queryByText(/^Health Connect ·/), null);
+  assert.ok(screen.getByText("Spacer z archiwum"));
+  assert.equal(reads, 1);
+});
+
+test("keeps the chart on equal responses and transient errors and clears data after denied access", async (t) => {
+  t.after(cleanup);
+  let status = 200;
+  let empty = false;
+  let reads = 0;
+  t.mock.method(globalThis, "fetch", async path => {
+    if (path.endsWith("/devices")) return Response.json([]);
+    if (path.endsWith("/activity/capabilities")) return Response.json({ enabled: true });
+    reads += 1;
+    if (status !== 200) return Response.json({}, { status });
+    if (empty) return Response.json({
+      period: "7d", timezone: "Europe/Warsaw", series: [], sleep_sessions: [], workouts: [],
+    });
+    return activityResponse("7d", 301);
+  });
+
+  render(createElement(SmartHomePage));
+  fireEvent.click(await screen.findByRole("tab", { name: "Aktywność użytkownika" }));
+  const steps = within(await screen.findByRole("region", { name: "Kroki" }));
+  assert.ok(steps.getByText("301"));
+  assert.ok(screen.getByText("Ostatni pomiar w bazie"));
+  assert.ok(screen.getByText("Ostatnia synchronizacja z telefonu"));
+  assert.ok(screen.getByText("Ostatni odczyt panelu"));
+  const canvas = steps.getByRole("img", { name: "Kroki" });
+  await waitFor(() => assert.ok(Chart.getChart(canvas)));
+  const chart = Chart.getChart(canvas);
+  const refresh = screen.getByRole("button", { name: "Odśwież" });
+  const readAt = () => screen.getByText("Ostatni odczyt panelu").parentElement.querySelector("time").dateTime;
+  const firstRead = readAt();
+  fireEvent.click(refresh);
+  await waitFor(() => assert.notEqual(readAt(), firstRead));
+  assert.equal(reads, 2);
+  assert.equal(Chart.getChart(canvas), chart);
+
+  const successfulRead = readAt();
+  status = 503;
+  fireEvent.click(refresh);
+  await screen.findByText(/Wyświetlam dane z ostatniego udanego odczytu/);
+  assert.equal(readAt(), successfulRead);
+  assert.equal(Chart.getChart(canvas), chart);
+
+  status = 403;
+  fireEvent.click(screen.getByRole("button", { name: "Spróbuj ponownie" }));
+  await screen.findByText(/nie ma dostępu do danych aktywności/);
+  assert.equal(screen.queryByRole("region", { name: "Kroki" }), null);
+  assert.equal(screen.queryByText("Ostatni odczyt panelu"), null);
+
+  status = 200;
+  empty = true;
+  fireEvent.click(screen.getByRole("button", { name: "Spróbuj ponownie" }));
+  await screen.findByText("Brak danych dla wybranego okresu i źródła.");
+  assert.equal(screen.queryByRole("region", { name: "Kroki" }), null);
+});
+
+test("rechecks the activity capability after the first request fails", async (t) => {
+  t.after(cleanup);
+  let capabilityReads = 0;
+  t.mock.method(globalThis, "fetch", async path => {
+    if (path.endsWith("/activity/capabilities")) {
+      capabilityReads += 1;
+      return capabilityReads === 1 ? Response.json({}, { status: 503 }) : Response.json({ enabled: true });
+    }
+    return Response.json([]);
+  });
+
+  render(createElement(SmartHomePage));
+  await screen.findByText("Home Assistant · online");
+  assert.equal(screen.queryByRole("tab", { name: "Aktywność użytkownika" }), null);
+  fireEvent.click(screen.getByRole("button", { name: "Odśwież" }));
+  assert.ok(await screen.findByRole("tab", { name: "Aktywność użytkownika" }));
+  assert.equal(capabilityReads, 2);
+});
+
+test("pauses device reads and their stream while Activity is selected", async (t) => {
+  t.after(cleanup);
+  const visibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+  const eventSource = Object.getOwnPropertyDescriptor(globalThis, "EventSource");
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  t.after(() => {
+    if (visibility) Object.defineProperty(document, "visibilityState", visibility);
+    else Reflect.deleteProperty(document, "visibilityState");
+    if (eventSource) Object.defineProperty(globalThis, "EventSource", eventSource);
+    else Reflect.deleteProperty(globalThis, "EventSource");
+  });
+
+  const streams = [];
+  class DeviceStream {
+    constructor(url) {
+      assert.match(url, /\/events$/);
+      this.listeners = new Map();
+      this.closed = false;
+      streams.push(this);
+    }
+    addEventListener(event, callback) {
+      this.listeners.set(event, callback);
+    }
+    close() {
+      this.closed = true;
+    }
+  }
+  Object.defineProperty(globalThis, "EventSource", { configurable: true, value: DeviceStream });
+  let deviceReads = 0;
+  t.mock.method(globalThis, "fetch", async path => {
+    if (path.endsWith("/activity/capabilities")) return Response.json({ enabled: true });
+    if (path.includes("/activity/series?")) return activityResponse("7d", 370);
+    assert.ok(path.endsWith("/devices"));
+    deviceReads += 1;
+    return Response.json([]);
+  });
+
+  render(createElement(SmartHomePage));
+  const activityTab = await screen.findByRole("tab", { name: "Aktywność użytkownika" });
+  assert.equal(deviceReads, 1);
+  assert.equal(streams.length, 1);
+  fireEvent.click(activityTab);
+  assert.equal(streams[0].closed, true);
+  await act(async () => {
+    streams[0].listeners.get("change")();
+    fireEvent(document, new Event("visibilitychange"));
+  });
+  assert.equal(deviceReads, 1);
+  assert.equal(streams.length, 1);
+
+  fireEvent.click(screen.getByRole("tab", { name: "Smart Home" }));
+  await waitFor(() => assert.equal(deviceReads, 2));
+  assert.equal(streams.length, 2);
+  assert.equal(streams[1].closed, false);
 });
 
 test("keeps activity hidden when the personal endpoint is disabled", async (t) => {
