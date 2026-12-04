@@ -78,6 +78,42 @@ test("refreshes the selected history and ignores a late response from another de
 });
 
 
+test("shows chart cards for recorded PM2.5 and light activity", async (t) => {
+  t.after(cleanup);
+  const point = state => ({ at: "2026-12-03T08:30:00Z", state });
+  const lamp = { entity_id: "light.lampka", name: "Lampka", state: "on", power_control: true };
+  const purifier = { entity_id: "fan.kuchnia", name: "Oczyszczacz", state: "on" };
+  const otherLight = { ...lamp, entity_id: "light.other", name: "Drugie światło" };
+  t.mock.method(globalThis, "fetch", async (path) => {
+    const url = new URL(path, "http://localhost");
+    if (url.pathname.endsWith("/devices")) return Response.json([purifier, lamp, otherLight]);
+    const entity = url.searchParams.get("device_id");
+    if (entity === purifier.entity_id) {
+      return Response.json([{ kind: "pm25", points: [point("unknown"), point("42")] }]);
+    }
+    const state = entity === lamp.entity_id ? "on" : "unavailable";
+    return Response.json([{ kind: "state", points: [point(state)] }]);
+  });
+
+  render(createElement(SmartHomePage));
+  await screen.findByText("Home Assistant · online");
+  fireEvent.click(screen.getByRole("tab", { name: "Historia" }));
+  const air = await screen.findByRole("region", { name: "Trend PM2.5" });
+  assert.ok(within(air).getByRole("img", { name: "Trend PM2.5" }));
+  assert.ok(within(air).getByText("42 µg/m³"));
+
+  const device = screen.getByRole("combobox", { name: "Urządzenie" });
+  fireEvent.change(device, { target: { value: lamp.entity_id } });
+  const activity = await screen.findByRole("region", { name: "Aktywność światła" });
+  assert.ok(within(activity).getByRole("img", { name: "Aktywność światła" }));
+  assert.ok(within(activity).getByText("Włączone"));
+
+  fireEvent.change(device, { target: { value: otherLight.entity_id } });
+  await screen.findByText("Niedostępne");
+  assert.equal(screen.queryByRole("region", { name: "Aktywność światła" }), null);
+});
+
+
 test("shows verified brightness and submits the latest slider value automatically", async (t) => {
   t.after(cleanup);
   const lamp = {
