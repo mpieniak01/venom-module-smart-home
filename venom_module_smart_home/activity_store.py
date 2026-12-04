@@ -25,7 +25,7 @@ _UNITS = {
 }
 _DAY_TOTALS = {"steps", "sleep", "distance", "active_calories", "total_calories"}
 _MONTH_TOTALS = _DAY_TOTALS - {"sleep"}
-_PERIOD_DAYS = {"7d": 7, "30d": 30, "90d": 90}
+_PERIOD_DAYS = {"today": 1, "7d": 7, "30d": 30, "90d": 90}
 _SCHEMA_VERSION = 3
 _MAX_SLEEP_SESSIONS = 14
 _MAX_WORKOUTS = 50

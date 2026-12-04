@@ -4,6 +4,7 @@
   "display_name": "Smart Life",
   "backend": {
     "router_import": "venom_module_smart_home.api.smart_home:router",
+    "conversation_provider_import": "venom_module_smart_home.conversation:create_provider",
     "module_api_version": "1.0.0",
     "min_core_version": "1.6.0",
     "data_policy": {

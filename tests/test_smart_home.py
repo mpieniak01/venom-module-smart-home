@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from asyncio import run
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from venom_core.api import transport_access
 
 from venom_module_smart_home.api import smart_home
+from venom_module_smart_home.conversation import create_provider
 
 LIGHT = "light.lampka"
 VACUUM = "vacuum.robot"
@@ -22,7 +24,8 @@ ORIGIN = {"Origin": "http://localhost:3300"}
 def smart_home_client(tmp_path, monkeypatch):
     (tmp_path / "smart-home.token").write_text("test-token")
     (tmp_path / "smart-home.json").write_text(json.dumps({"devices": [
-        {"entity_id": LIGHT, "name": "Lampka", "power_control": True},
+        {"entity_id": LIGHT, "name": "Lampka", "power_control": True,
+         "conversation_aliases": ["Światło na biurku"]},
         {"entity_id": VACUUM, "name": "Odkurzacz"},
         {"entity_id": "switch.purifier", "name": "Oczyszczacz", "power_control": True,
          "purifier": {"mode": "select.purifier",
@@ -163,6 +166,182 @@ def test_rejected_backend_credentials_are_not_exposed(smart_home_client):
     result = client.get(ROOT)
     assert result.status_code == 502
     assert result.json() == {"detail": "home_assistant_auth"}
+
+
+@pytest.mark.parametrize("actor,command", [
+    ("chat", "włącz lampkę"),
+    ("chat", "/dom wlacz lampke"),
+    ("voice", "Włącz Lampka."),
+    ("voice", "Proszę, zapal światło na biurku."),
+    ("chat", "zapal swiatlo na biurku"),
+])
+def test_conversation_uses_same_power_action(smart_home_client, actor, command):
+    _, home = smart_home_client
+    provider = create_provider(None)
+    turn = SimpleNamespace(actor=actor, operator_access=True)
+    assert provider.accepts(command, turn)
+    assert run(provider.handle(command, turn)) == "Włączono urządzenie „Lampka”."
+    assert run(provider.handle(command, turn)) == "Włączono urządzenie „Lampka”."
+    assert run(provider.handle("Czy lampka świeci?", turn)) == (
+        "Urządzenie „Lampka” jest włączone."
+    )
+    assert run(provider.handle("/dom zgas lampke", turn)) == "Wyłączono urządzenie „Lampka”."
+    assert home["commands"] == [
+        ("/api/services/light/turn_on", {"entity_id": LIGHT}),
+        ("/api/services/light/turn_off", {"entity_id": LIGHT}),
+    ]
+
+
+def test_conversation_requires_access_and_exact_target(smart_home_client):
+    _, home = smart_home_client
+    provider = create_provider(None)
+    accepted = SimpleNamespace(actor="chat", operator_access=True)
+    assert "zaufanego panelu" in run(provider.handle(
+        "włącz lampkę", SimpleNamespace(actor="voice", operator_access=False)
+    ))
+    for text in ("nie włącz lampki", "włącz lampkę?!", "włącz mapkę", "„włącz lampkę”"):
+        assert not provider.accepts(text, accepted)
+    assert "Podaj nazwę" in run(provider.handle("/dom włącz mapkę", accepted))
+    assert "Użyj np." in run(provider.handle("/dom", accepted))
+    assert "nie ma włączonego" in run(provider.handle("/dom włącz Odkurzacz", accepted))
+    assert home["commands"] == []
+
+
+def test_conversation_distinguishes_unconfirmed_power(smart_home_client):
+    _, home = smart_home_client
+    provider = create_provider(None)
+    home["confirm"] = False
+    turn = SimpleNamespace(actor="chat", operator_access=True)
+    assert "nie jest potwierdzony" in run(provider.handle("włącz lampkę", turn))
+    assert len(home["commands"]) == 1
+
+
+def test_conversation_never_switches_a_device_on_alias_collision(smart_home_client):
+    _, home = smart_home_client
+    config_path = smart_home.CONFIG_DIR / "smart-home.json"
+    config = json.loads(config_path.read_text())
+    config["devices"][2]["conversation_aliases"] = ["Lampkę"]
+    config_path.write_text(json.dumps(config))
+    turn = SimpleNamespace(actor="chat", operator_access=True)
+    result = run(create_provider(None).handle("włącz lampkę", turn))
+    assert "kilku urządzeń" in result
+    assert home["commands"] == []
+
+
+def test_conversation_reads_and_sets_lights_with_the_panel_ranges(smart_home_client):
+    _, home = smart_home_client
+    provider = create_provider(None)
+    turn = SimpleNamespace(actor="voice", operator_access=True)
+    home["state"] = "on"
+    home["light_attributes"] = {
+        "supported_color_modes": ["rgb", "color_temp"], "brightness": 128,
+        "min_color_temp_kelvin": 1700, "max_color_temp_kelvin": 6500,
+        "effect_list": ["Color", "Day"],
+    }
+    assert "jasność 50%" in run(provider.handle("/dom stan lampka", turn))
+    caps = run(provider.handle("/dom mozliwosci lampki", turn))
+    assert "1700–6500 K" in caps and "Color, Day" in caps
+    for text in (
+        "ustaw jasność lampki na czterdzieści procent",
+        "ustaw temperature barwowa lampki na trzy tysiace czterysta kelwinow",
+        "ustaw kolor lampki na niebieski", "/dom ustaw efekt Lampka na day",
+    ):
+        assert provider.accepts(text, turn)
+        assert "Potwierdzono" in run(provider.handle(text, turn))
+    assert [payload for _, payload in home["commands"]] == [
+        {"entity_id": LIGHT, "brightness_pct": 40},
+        {"entity_id": LIGHT, "color_temp_kelvin": 3400},
+        {"entity_id": LIGHT, "rgb_color": [0, 0, 255]},
+        {"entity_id": LIGHT, "effect": "Day"},
+    ]
+    for text in (
+        "/dom jasność lampki -20%", "/dom jasność lampki – 20%",
+        "/dom jasność lampki 101%", "/dom jasność lampki 30%?",
+        "/dom temperatura lampki 7000 K", "/dom kolor lampki na 300, 0, 0",
+        "/dom kolor lampki na szary", "/dom efekt lampki na nieznany",
+    ):
+        assert "Potwierdzono" not in run(provider.handle(text, turn))
+    assert len(home["commands"]) == 4
+
+
+def test_conversation_reuses_vacuum_and_air_purifier_controls(smart_home_client):
+    _, home = smart_home_client
+    path = smart_home.CONFIG_DIR / "smart-home.json"
+    config = json.loads(path.read_text())
+    config["devices"][1].update(vacuum_control=True, vacuum_mode="select.vacuum", details=[
+        {"entity_id": "sensor.battery", "name": "Akumulator", "unit": "%"},
+    ])
+    path.write_text(json.dumps(config))
+    home["vacuum_state"] = "docked"
+    home["vacuum_features"] = 8192 | 4 | 8 | 16
+    home["detail_states"] = {
+        "select.vacuum": {
+            "state": "Vacuuming", "attributes": {"options": ["Vacuuming", "Mopping"]},
+        },
+        "sensor.battery": {"state": "41"},
+    }
+    provider = create_provider(None)
+    turn = SimpleNamespace(actor="chat", operator_access=True)
+    status = run(provider.handle("odczyty odkurzacza", turn))
+    assert "w bazie" in status and "Akumulator: 41 %" in status
+    assert "Żywotność filtra: 0 %" in run(provider.handle("stan Oczyszczacz", turn))
+    assert "czynności odkurzacza" in run(provider.handle("/dom co może Odkurzacz?", turn))
+    assert "bieżącym stanie odkurzacza" in run(provider.handle("zatrzymaj odkurzacz", turn))
+    for text, fragment in (
+        ("ustaw tryb odkurzacza na mopowanie", "mopowanie"),
+        ("uruchom odkurzacz", "sprząta"),
+        ("wstrzymaj odkurzacz", "wstrzymane"),
+        ("odeślij odkurzacz do bazy", "wraca do bazy"),
+        ("ustaw tryb oczyszczacza na automatyczny", "automatyczny"),
+    ):
+        assert provider.accepts(text, turn)
+        assert fragment in run(provider.handle(text, turn))
+    assert [path.rsplit("/", 1)[-1] for path, _ in home["commands"]] == [
+        "select_option", "start", "pause", "return_to_base", "select_option",
+    ]
+
+
+def test_conversation_reuses_tv_allowlist_and_configured_scenes(smart_home_client):
+    _, home = smart_home_client
+    tv, apps, remote = "media_player.tv", "select.tv_apps", "remote.tv"
+    path = smart_home.CONFIG_DIR / "smart-home.json"
+    config = json.loads(path.read_text())
+    config["devices"].append({
+        "entity_id": tv, "name": "Philips TV", "power_control": True,
+        "television": {"apps": apps, "app_allowlist": ["Netflix"], "remote": remote,
+                       "music_script": "script.tv_music"},
+    })
+    config["scenes"] = {"evening": {"name": "Wieczór", "entity_id": "scene.evening"}}
+    path.write_text(json.dumps(config))
+    home["detail_states"] = {
+        tv: {
+            "state": "playing",
+            "attributes": {"supported_features": 1416, "is_volume_muted": False},
+        },
+        apps: {"state": "unknown", "attributes": {"options": ["Netflix", "Disney+"]}},
+        remote: {"state": "on"},
+        "scene.evening": {"state": "unknown"},
+    }
+    provider = create_provider(None)
+    turn = SimpleNamespace(actor="chat", operator_access=True)
+    assert "Philips TV" in run(provider.handle("/dom urządzenia", turn))
+    assert "Wieczór" in run(provider.handle("/dom sceny", turn))
+    assert "Netflix" in run(provider.handle("/dom możliwości telewizora", turn))
+    assert "Wybierz jedną" in run(provider.handle("uruchom aplikację disney+ na telewizorze", turn))
+    for text in (
+        "pogłośnij telewizor", "uruchom aplikację Netflix na Philips TV",
+        "/dom pilot Philips TV ok",
+        "odtwórz muzykę na telewizorze", "włącz scenę wieczor",
+    ):
+        assert provider.accepts(text, turn)
+        assert "przyjął" in run(provider.handle(text, turn))
+    assert "Potwierdzono" in run(provider.handle("wycisz telewizor", turn))
+    assert "Dźwięk jest wyciszony" in run(provider.handle("stan Philips TV", turn))
+    assert [path for path, _ in home["commands"]] == [
+        "/api/services/media_player/volume_up", "/api/services/select/select_option",
+        "/api/services/remote/send_command", "/api/services/script/tv_music",
+        "/api/services/scene/turn_on", "/api/services/media_player/volume_mute",
+    ]
 
 
 
