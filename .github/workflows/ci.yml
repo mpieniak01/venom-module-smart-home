@@ -32,7 +32,7 @@ jobs:
           python-version: "3.14"
       - working-directory: venom-core/modules/venom-module-smart-life
         run: |
-          python -m pip install -e ".[dev]" pydantic-settings
+          python -m pip install --constraint ../../requirements-runtime-common.txt -e ".[dev]" pydantic-settings
           make pr-fast check-new-code-coverage
 
   frontend:
