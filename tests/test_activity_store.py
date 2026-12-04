@@ -75,6 +75,7 @@ def test_watch_block_uses_local_day_and_one_reading_per_metric_and_day(tmp_path,
     assert "Kroki: 1 600 (suma, dni z danymi: 3)" in weekly
     assert "Treningi w zestawieniu: 1, 30 min" in weekly
     monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_ENABLED", "true")
+    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_TIMEZONE", "Europe/Warsaw")
     monkeypatch.setattr(activity, "resolve_module_state_path", lambda **_: path)
     monkeypatch.setattr(activity, "activity_data", lambda *args: activity_data(*args, now=now))
     provider = create_provider(None)
