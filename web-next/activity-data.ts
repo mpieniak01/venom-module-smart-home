@@ -1,6 +1,7 @@
 export const activityPeriods = ["24h", "7d", "30d", "90d", "all"] as const;
 export type ActivityPeriod = (typeof activityPeriods)[number];
 export type ActivitySource = "archive" | "mi_fitness" | "android" | "health_connect";
+type ActivityProvenance = { source: ActivitySource; writer?: "mi_fitness" };
 
 export const mainMetrics = ["steps", "distance", "sleep", "heart_rate", "spo2", "active_calories"] as const;
 export const extraMetrics = ["total_calories", "stress", "resting_heart_rate"] as const;
@@ -17,9 +18,8 @@ export type ActivityPoint = {
   partial: boolean;
 };
 
-export type ActivitySeries = {
+export type ActivitySeries = ActivityProvenance & {
   metric: ActivityMetric;
-  source: ActivitySource;
   unit: string;
   points: ActivityPoint[];
   latest?: { at: string; value: number | null; partial: boolean } | null;
@@ -27,10 +27,9 @@ export type ActivitySeries = {
 
 export type SleepStage = { start: string; end: string; stage: string };
 
-export type SleepSession = {
+export type SleepSession = ActivityProvenance & {
   start: string;
   end: string;
-  source: ActivitySource;
   value: number | null;
   stages: SleepStage[];
   score?: number | null;
@@ -44,16 +43,15 @@ export type ActivityData = {
   last_synced_at?: string | null;
   series: ActivitySeries[];
   sleep_sessions: SleepSession[];
-  workouts: {
+  workouts: (ActivityProvenance & {
     start: string;
     end: string | null;
-    source: ActivitySource;
     label: string;
     minutes: number | null;
     title?: string;
     meters?: number;
     kcal?: number;
-  }[];
+  })[];
 };
 
 const messages = {
@@ -67,7 +65,10 @@ const messages = {
     lastSession: "Przebieg sesji snu", sleepNight: "Sesja snu", workoutName: "Aktywność", extraDetails: "Dodatkowe pomiary",
     phases: "Fazy snu", score: "Wynik snu", noStages: "Brak danych o fazach.", workouts: "Treningi",
     periods: { "24h": "24 godziny", "7d": "7 dni", "30d": "30 dni", "90d": "90 dni", all: "Całość" },
-    sources: { archive: "Archiwum Mi Fitness", mi_fitness: "Mi Fitness", android: "Android", health_connect: "Health Connect" },
+    sources: { archive: "Archiwum Mi Fitness", mi_fitness: "Próbka Mi Fitness", android: "Próbka Androida", health_connect: "Health Connect" },
+    dailySource: "Health Connect · Sumy dobowe", liveMiFitness: "Mi Fitness · przez Health Connect",
+    sourceHelp: "Skąd są dane?",
+    sourceHelpText: "Health Connect liczy sumy dobowe według priorytetów źródeł. Próbki i archiwum mają własne serie, także gdy obejmują ten sam dzień.",
     metrics: { steps: "Kroki", sleep: "Sen", heart_rate: "Tętno", spo2: "SpO₂",
       distance: "Dystans", active_calories: "Kalorie aktywne", total_calories: "Kalorie całkowite", stress: "Stres",
       resting_heart_rate: "Tętno spoczynkowe" },
@@ -85,7 +86,10 @@ const messages = {
     lastSession: "Sleep session timeline", sleepNight: "Sleep session", workoutName: "Activity", extraDetails: "Additional measurements",
     phases: "Sleep stages", score: "Sleep score", noStages: "No sleep stage data.", workouts: "Workouts",
     periods: { "24h": "24 hours", "7d": "7 days", "30d": "30 days", "90d": "90 days", all: "All time" },
-    sources: { archive: "Mi Fitness archive", mi_fitness: "Mi Fitness", android: "Android", health_connect: "Health Connect" },
+    sources: { archive: "Mi Fitness archive", mi_fitness: "Mi Fitness sample", android: "Android sample", health_connect: "Health Connect" },
+    dailySource: "Health Connect · Daily totals", liveMiFitness: "Mi Fitness · via Health Connect",
+    sourceHelp: "Where does the data come from?",
+    sourceHelpText: "Health Connect calculates daily totals using source priorities. Samples and archive data have their own series, including on days they overlap.",
     metrics: { steps: "Steps", sleep: "Sleep", heart_rate: "Heart rate", spo2: "SpO₂",
       distance: "Distance", active_calories: "Active calories", total_calories: "Total calories", stress: "Stress",
       resting_heart_rate: "Resting heart rate" },
@@ -103,7 +107,10 @@ const messages = {
     lastSession: "Verlauf der Schlafsitzung", sleepNight: "Schlafsitzung", workoutName: "Aktivität", extraDetails: "Weitere Messwerte",
     phases: "Schlafphasen", score: "Schlafbewertung", noStages: "Keine Schlafphasendaten.", workouts: "Trainingseinheiten",
     periods: { "24h": "24 Stunden", "7d": "7 Tage", "30d": "30 Tage", "90d": "90 Tage", all: "Gesamter Zeitraum" },
-    sources: { archive: "Mi Fitness-Archiv", mi_fitness: "Mi Fitness", android: "Android", health_connect: "Health Connect" },
+    sources: { archive: "Mi Fitness-Archiv", mi_fitness: "Mi-Fitness-Stichprobe", android: "Android-Stichprobe", health_connect: "Health Connect" },
+    dailySource: "Health Connect · Tagessummen", liveMiFitness: "Mi Fitness · über Health Connect",
+    sourceHelp: "Woher kommen die Daten?",
+    sourceHelpText: "Health Connect berechnet Tagessummen nach Quellenpriorität. Stichproben und Archivdaten haben eigene Reihen, auch wenn sie denselben Tag abdecken.",
     metrics: { steps: "Schritte", sleep: "Schlaf", heart_rate: "Herzfrequenz", spo2: "SpO₂",
       distance: "Strecke", active_calories: "Aktive Kalorien", total_calories: "Gesamtkalorien", stress: "Stress",
       resting_heart_rate: "Ruheherzfrequenz" },
@@ -118,6 +125,16 @@ export function activityCopy(language: string) {
 }
 
 export type ActivityCopy = ReturnType<typeof activityCopy>;
+
+const dailyTotals = new Set<ActivityMetric>(["steps", "distance", "active_calories", "total_calories"]);
+
+export function activitySourceLabel(item: ActivityProvenance & { metric?: ActivityMetric }, copy: ActivityCopy) {
+  if (item.source === "health_connect") {
+    if (item.metric && dailyTotals.has(item.metric)) return copy.dailySource;
+    if (item.writer === "mi_fitness") return copy.liveMiFitness;
+  }
+  return copy.sources[item.source];
+}
 
 export function formatValue(value: number, unit: string, language: string) {
   const number = new Intl.NumberFormat(language, { maximumFractionDigits: unit === "steps" ? 0 : 1 });

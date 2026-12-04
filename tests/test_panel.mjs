@@ -625,10 +625,11 @@ function activityResponse(period, value) {
     last_measurement_at: at,
     last_synced_at: at,
     sleep_sessions: [],
-    workouts: [{ start: at, end: at, source: "health_connect", label: "walking", minutes: 25, meters: 1400, kcal: 73 }],
+    workouts: [{ start: at, end: at, source: "health_connect", writer: "mi_fitness", label: "walking", minutes: 25, meters: 1400, kcal: 73 }],
     series: [
       { metric: "steps", source: "android", unit: "steps", points: [{ ...point, value: 123 }], latest: { ...point, value: 123 } },
       { metric: "steps", source: "mi_fitness", unit: "steps", points: [point], latest: point },
+      { metric: "heart_rate", source: "health_connect", writer: "mi_fitness", unit: "bpm", points: [point], latest: point },
       ...(period === "24h" ? [] : [
         { metric: "distance", source: "health_connect", unit: "m", points: [point], latest: point },
         { metric: "active_calories", source: "health_connect", unit: "kcal", points: [point], latest: point },
@@ -666,7 +667,7 @@ test("only requests personal activity after selecting the enabled tab and uses t
   const steps = within(screen.getByRole("region", { name: "Kroki" }));
   assert.ok(await steps.findByText("271"));
   assert.ok(steps.getByRole("img", { name: "Kroki" }));
-  assert.ok(steps.getByText("Android"));
+  assert.ok(steps.getByText("Próbka Androida"));
   assert.equal(steps.queryByText("123"), null);
   assert.ok(steps.getByText(/Niepełny okres/));
   fireEvent.click(steps.getByText("Pokaż dane"));
@@ -680,11 +681,15 @@ test("only requests personal activity after selecting the enabled tab and uses t
   fireEvent.click(screen.getByRole("button", { name: "Odśwież" }));
   await waitFor(() => assert.deepEqual(requests.map(request => request.period), ["7d", "30d", "30d"]));
   const distance = within(screen.getByRole("region", { name: "Dystans" }));
-  assert.ok(await distance.findByText("Health Connect"));
+  assert.ok(await distance.findByText("Health Connect · Sumy dobowe"));
   assert.ok(screen.getByText(/Ostatnia synchronizacja z telefonu/));
   assert.ok(screen.getByRole("region", { name: "Kalorie aktywne" }));
   const workouts = within(screen.getByRole("region", { name: "Treningi" }));
   assert.ok(workouts.getByText("Spacer"));
+  assert.ok(workouts.getByText("Mi Fitness · przez Health Connect"));
+  const heart = within(screen.getByRole("region", { name: "Tętno" }));
+  assert.ok(heart.getByText("Mi Fitness · przez Health Connect"));
+  assert.ok(screen.getByText("Skąd są dane?"));
   assert.ok(workouts.getByText(/1,4 km · 73 kcal/));
 
   fireEvent.change(screen.getByRole("combobox", { name: "Zakres aktywności" }), { target: { value: "24h" } });

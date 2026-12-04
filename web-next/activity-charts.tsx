@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 
 import { useTheme } from "@/lib/theme";
 
-import { activitySourceColors, formatValue, sleepSegments, stageName,
+import { activitySourceColors, activitySourceLabel, formatValue, sleepSegments, stageName,
   type ActivityCopy, type ActivityMetric, type ActivityPeriod, type ActivitySeries,
   type SleepSession } from "./activity-data";
 
@@ -108,7 +108,7 @@ export function ActivityChart({ metric, series, period, timezone, copy, language
         const color = colors[item.source];
         return {
           data: graphPoints(item, period, bar),
-          label: copy.sources[item.source],
+          label: activitySourceLabel(item, copy),
           borderColor: color,
           backgroundColor: color,
           borderWidth: bar ? 0 : 2,
@@ -193,7 +193,7 @@ export function SleepTimeline({ session, copy, language, timezone }: {
     <div className="space-y-2 border-t border-theme pt-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h3 className="text-sm font-semibold text-theme-primary">{copy.lastSession}</h3>
-        <span className="text-xs text-theme-secondary">{copy.sources[session.source]} · {date.format(to)}</span>
+        <span className="text-xs text-theme-secondary">{activitySourceLabel(session, copy)} · {date.format(to)}</span>
       </div>
       {session.stages.length > 0 && segments.length > 0 ? (
         <>

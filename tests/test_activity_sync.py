@@ -297,6 +297,10 @@ def test_receives_life_dashboard_health_data_in_a_legacy_store(receiver):
         "spo2": 96.5,
         "sleep": 450,
     }
+    assert series["heart_rate"]["writer"] == "mi_fitness"
+    assert series["sleep"]["writer"] == "mi_fitness"
+    assert "writer" not in series["steps"]
+    assert result["sleep_sessions"][0]["writer"] == "mi_fitness"
     assert series["heart_rate"]["points"][-1]["count"] == 2
     assert series["heart_rate"]["points"][-1]["low"] == 65
     assert series["heart_rate"]["points"][-1]["high"] == 83
@@ -306,6 +310,7 @@ def test_receives_life_dashboard_health_data_in_a_legacy_store(receiver):
         "rem",
     ]
     workout = result["workouts"][0]
+    assert workout["writer"] == "mi_fitness"
     assert (
         workout["label"],
         workout["title"],
@@ -326,6 +331,23 @@ def test_receives_life_dashboard_health_data_in_a_legacy_store(receiver):
             "WHERE day IS NULL"
         ).fetchall()
         assert origin == [("com.xiaomi.wearable",)]
+
+
+def test_series_with_unattributed_measurements_does_not_claim_a_single_writer(receiver):
+    client, db = receiver
+    payload = _envelope("2026-01-03T11:00:00Z", 5)
+    payload["heart_rate"] = [
+        {
+            "time": "2026-01-03T08:00:00Z",
+            "bpm": 65,
+            "uuid": "xiaomi#1",
+            "source": "com.xiaomi.wearable",
+        },
+        {"time": "2026-01-03T08:01:00Z", "bpm": 70, "uuid": "other#1"},
+    ]
+    assert _post(client, payload).status_code == 204
+    result = activity_data(db, "7d", "Europe/Warsaw", now=datetime(2026, 1, 3, 13, tzinfo=UTC))
+    assert "writer" not in result["series"][0]
 
 
 def test_deletions_handle_sample_groups_delayed_messages_and_restoration(receiver):

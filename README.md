@@ -207,7 +207,22 @@ Import pliku Health Connect obsługuje kroki, sen, tętno i SpO₂. Moduł pobie
 wykresy po wejściu w zakładkę i korzysta z osobnej bazy, więc historia aktywności
 działa również podczas przerwy w Home Assistant.
 
-### Automatyczne sumy dobowe z telefonu
+### Skąd pochodzą dane aktywności
+
+| Skąd | Co płynie do Venoma |
+| --- | --- |
+| Zegarek Xiaomi przez Mi Fitness | Mi Fitness odbiera pomiary zegarka i zapisuje wybrane dane w Health Connect. W próbie potwierdziliśmy sen z fazami, tętno i SpO₂ od Mi Fitness. |
+| Telefon z Androidem | Telefon dokłada własne wpisy aktywności. Na Xiaomi 14T zarówno telefon, jak i Mi Fitness zapisywały kroki i kalorie aktywne. Sprawdzony dystans pochodził z telefonu. |
+| Health Connect przez Life Dashboard | Health Connect wylicza sumy dobowe według priorytetów źródeł. Life Dashboard przekazuje je do Venoma razem z wybranymi pomiarami i sesjami. Venom pokazuje nazwę Mi Fitness przy pomiarach, których źródło potwierdzają metadane. |
+| Archiwum Mi Fitness i import próbki | Pliki zachowują dane dostępne w momencie eksportu. Venom pokazuje je obok bieżącej synchronizacji, również gdy serie obejmują ten sam dzień. |
+
+Venom pokazuje sumę dobową z Health Connect jako osobną serię. Gdy telefon i
+zegarek zapiszą kroki w tym samym czasie, Health Connect stosuje priorytet
+źródeł. Odczyty zapisane w różnych przedziałach mogą wejść do tej samej sumy.
+Panel pokazuje historię z importów obok niej, bez dodawania wartości z kilku
+serii. [Zasady sumowania w Health Connect](https://github.com/owen282000/life-dashboard-companion-app/blob/1.36.0/docs/webhook.md#daily-totals)
+
+### Automatyczna synchronizacja z telefonu
 
 Life Dashboard Companion czyta dane z Android Health Connect i wysyła je
 bezpośrednio przez HTTPS. Venom zapisuje sumy dobowe kroków, dystansu, kalorii

@@ -29,6 +29,7 @@ _PERIOD_DAYS = {"7d": 7, "30d": 30, "90d": 90}
 _SCHEMA_VERSION = 2
 _MAX_SLEEP_SESSIONS = 14
 _MAX_WORKOUTS = 50
+_MI_FITNESS_PACKAGE = "com.xiaomi.wearable"
 _Key = TypeVar("_Key", date, datetime)
 
 
@@ -321,8 +322,9 @@ def _row_bucket_key(row: sqlite3.Row, metric: str, window: _Window) -> date | da
 
 def _buckets(
     rows: Iterable[sqlite3.Row], window: _Window
-) -> dict[tuple[str, str], dict[date | datetime, _Bucket]]:
+) -> tuple[dict[tuple[str, str], dict[date | datetime, _Bucket]], dict[str, set[str | None]]]:
     groups: dict[tuple[str, str], dict[date | datetime, _Bucket]] = defaultdict(dict)
+    health_origins: dict[str, set[str | None]] = defaultdict(set)
     from_at = _utc_iso(window.start) if window.start else ""
     step_end: dict[str, str] = {}
     for row in rows:
@@ -340,6 +342,8 @@ def _buckets(
                 step_end[source] = end
         key = _row_bucket_key(row, metric, window)
         details = json.loads(row["details"])
+        if source == "health_connect":
+            health_origins[metric].add(details.get("origin"))
         partial = details.get("partial", row["day"] is None)
         bucket = groups[metric, source].setdefault(key, _Bucket())
         bucket.add(value, details.get("low"), details.get("high"), details.get("count", 1), partial)
@@ -347,7 +351,7 @@ def _buckets(
             bucket.coverage_days = 1
     if not window.short:
         _mark_partial_days(groups, window.today)
-    return groups
+    return groups, health_origins
 
 
 def _mark_partial_days(groups: dict, today: date) -> None:
@@ -462,6 +466,12 @@ def _read_details(
     )
 
 
+def _reported_writer(source: str, origins: set[str | None]) -> dict[str, str]:
+    if source == "health_connect" and origins == {_MI_FITNESS_PACKAGE}:
+        return {"writer": "mi_fitness"}
+    return {}
+
+
 def _sleep_session(item: sqlite3.Row) -> dict[str, Any]:
     details = json.loads(item["details"])
     return {
@@ -471,6 +481,7 @@ def _sleep_session(item: sqlite3.Row) -> dict[str, Any]:
         "value": item["value"],
         "stages": details.get("stages", []),
         "score": details.get("score"),
+        **_reported_writer(item["source"], {details.get("origin")}),
     }
 
 
@@ -482,6 +493,7 @@ def _workout(item: sqlite3.Row) -> dict[str, Any]:
         "source": item["source"],
         "label": details.get("label", ""),
         "minutes": item["value"],
+        **_reported_writer(item["source"], {details.get("origin")}),
         **{
             field: details[field]
             for field in ("title", "meters", "kcal")
@@ -525,7 +537,7 @@ def activity_data(
             "WHERE day IS NULL AND COALESCE(end_at, start_at) <= ?",
             (_utc_iso(window.now),),
         ).fetchone()[0]
-        groups = _buckets(_read_buckets(connection, window), window)
+        groups, health_origins = _buckets(_read_buckets(connection, window), window)
         data["last_measurement_at"] = latest
         data["last_imported_at"] = connection.execute(
             "SELECT MAX(imported_at) FROM activity_records WHERE source != 'health_connect'"
@@ -550,6 +562,7 @@ def activity_data(
                 {
                     "metric": metric,
                     "source": source,
+                    **_reported_writer(source, health_origins.get(metric, set())),
                     "unit": _UNITS[metric],
                     "points": points,
                     "latest": {key: latest_point[key] for key in ("at", "value", "partial")},

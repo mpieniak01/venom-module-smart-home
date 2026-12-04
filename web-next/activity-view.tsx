@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { useTheme } from "@/lib/theme";
 
 import { ActivityChart, SleepTimeline } from "./activity-charts";
-import { activityCopy, activityPeriods, activitySourceColors, extraMetrics, formatValue, mainMetrics, type ActivityCopy,
+import { activityCopy, activityPeriods, activitySourceColors, activitySourceLabel, extraMetrics, formatValue, mainMetrics, type ActivityCopy,
   type ActivityData, type ActivityMetric, type ActivityPeriod, type ActivitySeries,
   type SleepSession } from "./activity-data";
 import { api } from "./devices";
@@ -45,7 +45,7 @@ function SleepSessions({ sessions, copy, language, timezone }: {
         {copy.sleepNight}
         <select className={selectClass + " max-w-full"} value={key(session)} onChange={event => setPicked(event.target.value)}>
           {sessions.map(item => <option key={key(item)} value={key(item)}>
-            {date.format(new Date(item.end))} · {copy.sources[item.source]}
+            {date.format(new Date(item.end))} · {activitySourceLabel(item, copy)}
           </option>)}
         </select>
       </label>}
@@ -83,7 +83,7 @@ function ActivityTable({ series, period, timezone, copy, language, label }: {
           <tbody>{rows.map((row, index) => (
             <tr key={row.series.source + row.at + index} className="border-t border-theme">
               <td className={columnClass}><time dateTime={row.at}>{date.format(new Date(row.at))}</time></td>
-              <td className={columnClass}>{copy.sources[row.series.source]}</td>
+              <td className={columnClass}>{activitySourceLabel(row.series, copy)}</td>
               <td className={columnClass}>
                 <span className="tabular-nums">
                   {row.value === null ? copy.noValue : formatValue(row.value, row.series.unit, language)}
@@ -121,7 +121,7 @@ function MetricCard({ metric, series, sessions, period, timezone, copy, language
     : period === "all" ? { timeZone: timezone, year: "numeric", month: "short" }
       : { timeZone: timezone, dateStyle: "short" });
   const readings = series.flatMap(item => item.latest?.value != null
-    ? [{ source: item.source, unit: item.unit, latest: item.latest }] : [])
+    ? [{ ...item, latest: item.latest }] : [])
     .sort((a, b) => Date.parse(b.latest.at) - Date.parse(a.latest.at) ||
       headlineSourceOrder[a.source] - headlineSourceOrder[b.source]);
   const leading = readings[0];
@@ -142,7 +142,7 @@ function MetricCard({ metric, series, sessions, period, timezone, copy, language
                 {formatValue(leading.latest.value, leading.unit, language)}
               </p>
               <p className="text-xs text-theme-secondary">
-                {copy.sources[leading.source]} · <time dateTime={leading.latest.at}>{date.format(new Date(leading.latest.at))}</time>
+                {activitySourceLabel(leading, copy)} · <time dateTime={leading.latest.at}>{date.format(new Date(leading.latest.at))}</time>
                 {leading.latest.partial && <span> · {copy.partial}</span>}
               </p>
             </>
@@ -163,7 +163,7 @@ function MetricCard({ metric, series, sessions, period, timezone, copy, language
               borderRadius: item.source === "mi_fitness" ? "50%" : 1,
               transform: item.source === "android" ? "rotate(45deg)" : undefined,
             }} aria-hidden />
-            {copy.sources[item.source]}
+            {activitySourceLabel(item, copy)}
           </li>)}
         </ul>
       </div>}
@@ -254,6 +254,10 @@ export function ActivityView({ language, period, setPeriod, revision }: {
           </p>}
         </div>
       </header>
+      <details className="text-sm text-theme-secondary">
+        <summary className="w-fit cursor-pointer py-1 text-theme-primary">{copy.sourceHelp}</summary>
+        <p className="pt-1">{copy.sourceHelpText}</p>
+      </details>
       {ready && !data ? <div className="glass-panel rounded-2xl p-5 text-theme-primary" role="status">
         <p className="mb-3">{copy.error}</p>
         <Button type="button" variant="outline" onClick={() => setAttempt(value => value + 1)}>{copy.retry}</Button>
@@ -273,7 +277,7 @@ export function ActivityView({ language, period, setPeriod, revision }: {
               className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-2">
               <div>
                 <span className="font-medium text-theme-primary">{workout.title || label}</span>
-                <p className="text-xs">{copy.sources[workout.source]}</p>
+                <p className="text-xs">{activitySourceLabel(workout, copy)}</p>
               </div>
               <div className="sm:text-end">
                 {stats.length > 0 && <p className="tabular-nums">{stats.join(" · ")}</p>}
