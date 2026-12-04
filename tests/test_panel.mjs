@@ -625,12 +625,13 @@ function activityResponse(period, value) {
     last_measurement_at: at,
     last_synced_at: at,
     sleep_sessions: [],
-    workouts: [],
+    workouts: [{ start: at, end: at, source: "health_connect", label: "walking", minutes: 25, meters: 1400, kcal: 73 }],
     series: [
       { metric: "steps", source: "android", unit: "steps", points: [{ ...point, value: 123 }], latest: { ...point, value: 123 } },
       { metric: "steps", source: "mi_fitness", unit: "steps", points: [point], latest: point },
       ...(period === "24h" ? [] : [
         { metric: "distance", source: "health_connect", unit: "m", points: [point], latest: point },
+        { metric: "active_calories", source: "health_connect", unit: "kcal", points: [point], latest: point },
       ]),
     ],
   });
@@ -679,8 +680,12 @@ test("only requests personal activity after selecting the enabled tab and uses t
   fireEvent.click(screen.getByRole("button", { name: "Odśwież" }));
   await waitFor(() => assert.deepEqual(requests.map(request => request.period), ["7d", "30d", "30d"]));
   const distance = within(screen.getByRole("region", { name: "Dystans" }));
-  assert.ok(await distance.findByText("Health Connect · suma dobowa"));
+  assert.ok(await distance.findByText("Health Connect"));
   assert.ok(screen.getByText(/Ostatnia synchronizacja z telefonu/));
+  assert.ok(screen.getByRole("region", { name: "Kalorie aktywne" }));
+  const workouts = within(screen.getByRole("region", { name: "Treningi" }));
+  assert.ok(workouts.getByText("Spacer"));
+  assert.ok(workouts.getByText(/1,4 km · 73 kcal/));
 
   fireEvent.change(screen.getByRole("combobox", { name: "Zakres aktywności" }), { target: { value: "24h" } });
   await waitFor(() => assert.equal(requests.at(-1).period, "24h"));

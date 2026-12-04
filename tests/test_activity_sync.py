@@ -191,3 +191,180 @@ def test_receiver_requires_a_signing_secret(monkeypatch, tmp_path):
     monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_SYNC_SECRET_FILE", str(file))
     with pytest.raises(RuntimeError, match="32"):
         activity_sync.create_app()
+
+
+def test_receives_life_dashboard_health_data_in_a_legacy_store(receiver):
+    client, db = receiver
+    assert (
+        _post(
+            client,
+            _envelope("2026-01-03T08:00:00Z", 5, {"date": "2026-01-02", "distance_meters": 1200}),
+        ).status_code
+        == 204
+    )
+    with closing(sqlite3.connect(db)) as connection, connection:
+        connection.execute("DROP TABLE activity_health_deletions")
+        connection.execute("PRAGMA user_version=1")
+    assert activity_data(db, "all", "Europe/Warsaw")["series"][0]["latest"]["value"] == 1200
+
+    payload = _envelope(
+        "2026-01-03T12:00:00Z",
+        6,
+        {
+            "date": "2026-01-03",
+            "steps": 3200,
+            "active_calories": 217.5,
+            "total_calories": 1250,
+        },
+    )
+    payload.update(
+        {
+            "steps": [{"count": 999999, "source": "other"}],
+            "active_calories": [{"calories": 999999, "source": "other"}],
+            "heart_rate": [
+                {
+                    "time": "2026-01-03T08:00:00Z",
+                    "bpm": 65,
+                    "uuid": "pulse#1",
+                    "source": "com.xiaomi.wearable",
+                },
+                {
+                    "time": "2026-01-03T08:00:30Z",
+                    "bpm": 83,
+                    "uuid": "pulse#2",
+                    "source": "com.xiaomi.wearable",
+                },
+            ],
+            "oxygen_saturation": [
+                {
+                    "time": "2026-01-03T07:15:00Z",
+                    "percentage": 96.5,
+                    "uuid": "oxygen",
+                    "source": "com.xiaomi.wearable",
+                },
+            ],
+            "sleep": [
+                {
+                    "uuid": "night",
+                    "source": "com.xiaomi.wearable",
+                    "session_end_time": "2026-01-03T07:00:00Z",
+                    "duration_seconds": 28800,
+                    "stages": [
+                        {
+                            "stage": "light",
+                            "start_time": "2026-01-02T23:00:00Z",
+                            "end_time": "2026-01-03T03:00:00Z",
+                        },
+                        {
+                            "stage": "awake_in_bed",
+                            "start_time": "2026-01-03T03:00:00Z",
+                            "end_time": "2026-01-03T03:30:00Z",
+                        },
+                        {
+                            "stage": "rem",
+                            "start_time": "2026-01-03T03:30:00Z",
+                            "end_time": "2026-01-03T07:00:00Z",
+                        },
+                    ],
+                }
+            ],
+            "exercise": [
+                {
+                    "uuid": "workout",
+                    "source": "com.xiaomi.wearable",
+                    "start_time": "2026-01-03T09:00:00Z",
+                    "end_time": "2026-01-03T09:40:00Z",
+                    "type": "79",
+                    "name": "walking",
+                    "title": "Poranny spacer",
+                    "duration_seconds": 2400,
+                    "meters": 2200.5,
+                    "kcal": 105.3,
+                }
+            ],
+        }
+    )
+    assert _post(client, payload).status_code == 204
+    assert _post(client, payload).status_code == 204
+    result = activity_data(db, "7d", "Europe/Warsaw", now=datetime(2026, 1, 3, 13, tzinfo=UTC))
+    series = {row["metric"]: row for row in result["series"]}
+    assert {metric: row["latest"]["value"] for metric, row in series.items()} == {
+        "steps": 3200,
+        "distance": 1200,
+        "active_calories": 217.5,
+        "total_calories": 1250,
+        "heart_rate": 74,
+        "spo2": 96.5,
+        "sleep": 450,
+    }
+    assert series["heart_rate"]["points"][-1]["count"] == 2
+    assert series["heart_rate"]["points"][-1]["low"] == 65
+    assert series["heart_rate"]["points"][-1]["high"] == 83
+    assert [item["stage"] for item in result["sleep_sessions"][0]["stages"]] == [
+        "light",
+        "awake_in_bed",
+        "rem",
+    ]
+    workout = result["workouts"][0]
+    assert (
+        workout["label"],
+        workout["title"],
+        workout["minutes"],
+        workout["meters"],
+        workout["kcal"],
+    ) == (
+        "walking",
+        "Poranny spacer",
+        40,
+        2200.5,
+        105.3,
+    )
+    with closing(sqlite3.connect(db)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        origin = connection.execute(
+            "SELECT DISTINCT json_extract(details, '$.origin') FROM activity_records "
+            "WHERE day IS NULL"
+        ).fetchall()
+        assert origin == [("com.xiaomi.wearable",)]
+
+
+def test_deletions_handle_sample_groups_delayed_messages_and_restoration(receiver):
+    client, db = receiver
+    now = datetime(2026, 1, 3, 13, tzinfo=UTC)
+    first = {
+        "source": "health_connect",
+        "timestamp": "2026-01-03T10:00:00Z",
+        "sequence": 4,
+        "heart_rate": [
+            {"time": "2026-01-03T08:00:00Z", "bpm": 65, "uuid": "pulse#1"},
+            {"time": "2026-01-03T08:00:30Z", "bpm": 83, "uuid": "pulse#2"},
+        ],
+    }
+    deletion = {
+        "source": "health_connect",
+        "timestamp": "2026-01-03T11:00:00Z",
+        "sequence": 5,
+        "deleted_records": [{"type": "heart_rate", "uuid": "pulse"}],
+    }
+    assert _post(client, first).status_code == 204
+    assert _post(client, deletion).status_code == 204
+    assert _post(client, first).status_code == 204
+    removed = activity_data(db, "24h", "Europe/Warsaw", now=now)
+    assert removed["series"] == []
+    assert removed["last_synced_at"] == "2026-01-03T11:00:00.000000+00:00"
+    revived = {
+        **first,
+        "timestamp": "2026-01-03T12:00:00Z",
+        "sequence": 6,
+        "heart_rate": [{"time": "2026-01-03T08:00:00Z", "bpm": 72, "uuid": "pulse#1"}],
+    }
+    assert _post(client, revived).status_code == 204
+    assert _post(client, deletion).status_code == 204
+    assert activity_data(db, "24h", "Europe/Warsaw", now=now)["series"][0]["latest"]["value"] == 72
+
+
+def test_empty_wait_and_out_of_scope_health_data_are_not_stored(receiver):
+    client, db = receiver
+    assert _post(client, {"source": "health_connect", "writeback": {}}).status_code == 204
+    assert _post(client, {"source": "health_connect", "nutrition": [{}]}).status_code == 204
+    assert not db.exists()

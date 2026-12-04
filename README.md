@@ -177,10 +177,11 @@ Instrukcję konfiguracji portu, dozwolonych adresów i zapory znajdziesz w [prze
 
 ## Aktywność użytkownika
 
-Zakładka pokazuje kroki, dystans, sen, tętno i SpO₂. Kalorie, stres i treningi
-pojawiają się w szczegółach, gdy zawiera je archiwum. Archiwum Mi Fitness,
-lokalne próbki Mi Fitness i Androida oraz sumy dobowe z telefonu mają osobne serie.
-Dzień z końca eksportu albo z bieżącej próbki może obejmować tylko część doby.
+Zakładka pokazuje kroki, dystans, sen, tętno, SpO₂ i kalorie aktywne. Ukończone
+treningi mają osobną listę. Kalorie całkowite, stres i tętno spoczynkowe
+pojawiają się w dodatkowych pomiarach, gdy źródło je udostępnia. Archiwum Mi
+Fitness, lokalne próbki i bieżąca synchronizacja mają osobne serie. Dzień z
+końca eksportu albo z bieżącej próbki może obejmować tylko część doby.
 
 Aby włączyć zakładkę, ustaw `VENOM_SMART_HOME_ACTIVITY_ENABLED=1` w środowisku
 backendu. Wracaj do niej przez lokalne wejście Venoma w profilu `secure`.
@@ -208,13 +209,18 @@ działa również podczas przerwy w Home Assistant.
 
 ### Automatyczne sumy dobowe z telefonu
 
-Aplikacja Life Dashboard Companion odczytuje sumy dobowe z Android Health
-Connect i wysyła je bezpośrednio przez HTTPS. Venom zapisuje dystans w metrach
-oraz opcjonalnie kroki. Ponowna dostawa aktualizuje istniejącą dobę, a starszy
-pakiet może uzupełnić brakujące dni. Wykresy w zakresie od 7 dni pokazują
-bieżącą dobę z oznaczeniem niepełnego okresu i czas ostatniej synchronizacji.
-Dostępny zakres oraz źródła pomiarów zależą od danych zapisanych w Health Connect.
-[Format i zasady wysyłki Life Dashboard](https://github.com/owen282000/life-dashboard-companion-app/blob/main/docs/webhook.md#daily-totals)
+Life Dashboard Companion czyta dane z Android Health Connect i wysyła je
+bezpośrednio przez HTTPS. Venom zapisuje sumy dobowe kroków, dystansu, kalorii
+aktywnych i kalorii całkowitych. Odbiera też pojedyncze pomiary tętna i SpO₂,
+sesje i fazy snu oraz ukończone treningi. Jeśli aplikacja raportuje dystans lub
+kalorie dla konkretnego treningu, Venom pokazuje je w jego szczegółach.
+
+Ponowienia aktualizują dobę lub rekord o danym identyfikatorze. Odbiornik
+przetwarza zgłoszone usunięcia pomiarów, a opóźniona dostawa może uzupełnić
+brakujące dni. Wykresy dobowe pokazują bieżący dzień jako niepełny i podają
+czas ostatniej synchronizacji. Dostępność pomiarów zależy od danych
+zapisanych w Health Connect przez aplikacje na telefonie.
+[Format i zasady wysyłki Life Dashboard](https://github.com/owen282000/life-dashboard-companion-app/blob/1.36.0/docs/webhook.md)
 
 Odbiornik działa jako osobny proces z jednym adresem do zapisu. Użyj tego samego
 katalogu roboczego i profilu przechowywania co backend Venoma. Przykład lokalny
@@ -233,8 +239,10 @@ PYTHONPATH=modules/venom-module-smart-home .venv/bin/python -m uvicorn \
 Dla telefonu udostępnij port odbiornika w prywatnej sieci i użyj adresu HTTPS
 zgodnego z certyfikatem. Przy certyfikacie własnym potwierdź jego odcisk w
 ustawieniach **Server certificates** aplikacji. W zakładce **Health** włącz
-**Daily totals in payload**, wybierz **Distance** i ewentualnie **Steps**, a
-następnie dodaj adres kończący się na `/api/v1/smart-home/activity/sync`.
+**Daily totals in payload** i wybierz metryki, które chcesz wysyłać. Dla tętna
+i SpO₂ wybierz domyślne **Every record**, które zachowuje identyfikatory
+pomiarów potrzebne do aktualizacji i usuwania. Dodaj adres kończący się na
+`/api/v1/smart-home/activity/sync`.
 Wklej tekst sekretu w ustawienie **Signing secret** danego adresu i wykonaj
 **Send test**. Potem uruchom synchronizację danych. **Send history** może
 uzupełnić wcześniejsze dni dostępne dla aplikacji. Przy wyłączonym PC aplikacja

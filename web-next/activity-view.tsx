@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { useTheme } from "@/lib/theme";
 
 import { ActivityChart, SleepTimeline } from "./activity-charts";
-import { activityCopy, activityPeriods, activitySourceColors, archiveMetrics, formatValue, mainMetrics, type ActivityCopy,
+import { activityCopy, activityPeriods, activitySourceColors, extraMetrics, formatValue, mainMetrics, type ActivityCopy,
   type ActivityData, type ActivityMetric, type ActivityPeriod, type ActivitySeries,
   type SleepSession } from "./activity-data";
 import { api } from "./devices";
@@ -19,6 +19,7 @@ const cardAppearance = {
   spo2: { icon: Droplet, accent: "text-cyan-400", mark: "bg-cyan-400/10" },
   distance: { icon: Route, accent: "text-sky-400", mark: "bg-sky-400/10" },
   active_calories: { icon: Flame, accent: "text-amber-400", mark: "bg-amber-400/10" },
+  total_calories: { icon: Flame, accent: "text-orange-400", mark: "bg-orange-400/10" },
   stress: { icon: Activity, accent: "text-violet-400", mark: "bg-violet-400/10" },
   resting_heart_rate: { icon: HeartPulse, accent: "text-rose-400", mark: "bg-rose-400/10" },
 };
@@ -186,7 +187,7 @@ export function ActivityView({ language, period, setPeriod, revision }: {
   const copy = activityCopy(language);
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<QueryResult>();
-  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [extrasOpen, setExtrasOpen] = useState(false);
   const key = period + "/" + revision + "/" + attempt;
   const ready = result?.key === key;
   const data = ready ? result.data : undefined;
@@ -219,7 +220,10 @@ export function ActivityView({ language, period, setPeriod, revision }: {
   const sessions = useMemo(() => [...(data?.sleep_sessions ?? [])]
     .sort((a, b) => Date.parse(b.end) - Date.parse(a.end)), [data]);
   const date = new Intl.DateTimeFormat(language, { timeZone: timezone, dateStyle: "medium", timeStyle: "short" });
-  const hasArchive = archiveMetrics.some(metric => seriesByMetric.has(metric)) || Boolean(data?.workouts.length);
+  const availableExtras = extraMetrics.filter(metric => seriesByMetric.has(metric));
+  const visibleMetrics = mainMetrics.filter(metric =>
+    period !== "24h" || (metric !== "distance" && metric !== "active_calories") || seriesByMetric.has(metric));
+  const workouts = data?.workouts ?? [];
   const last = data?.last_measurement_at;
   const synced = data?.last_synced_at;
 
@@ -253,24 +257,36 @@ export function ActivityView({ language, period, setPeriod, revision }: {
       {ready && !data ? <div className="glass-panel rounded-2xl p-5 text-theme-primary" role="status">
         <p className="mb-3">{copy.error}</p>
         <Button type="button" variant="outline" onClick={() => setAttempt(value => value + 1)}>{copy.retry}</Button>
-      </div> : <div className="grid gap-3 lg:grid-cols-2">{mainMetrics.filter(metric => metric !== "distance" || period !== "24h").map(card)}</div>}
-      {hasArchive && <details className="glass-panel space-y-3 rounded-2xl p-4 sm:p-5"
-        onToggle={event => setArchiveOpen(event.currentTarget.open)}>
-        <summary className="w-fit cursor-pointer py-1 font-semibold text-theme-primary">{copy.archiveDetails}</summary>
-        {archiveOpen && <div className="space-y-3">
-          <div className="grid gap-3 lg:grid-cols-2">{archiveMetrics.filter(metric => seriesByMetric.has(metric)).map(card)}</div>
-          {Boolean(data?.workouts.length) && <section aria-label={copy.workouts}>
-            <h2 className="py-2 text-sm font-semibold text-theme-primary">{copy.workouts}</h2>
-            <ul className="max-h-64 divide-y divide-[var(--ui-border)] overflow-y-auto text-sm text-theme-secondary">
-              {data?.workouts.map(workout => <li key={workout.start + workout.label}
-                className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-2">
-                <span>{copy.workoutTypes[workout.label as keyof ActivityCopy["workoutTypes"]] ?? copy.workoutName}</span>
-                <span>{workout.minutes === null ? "" : formatValue(workout.minutes, "min", language) + " · "}
-                  <time dateTime={workout.start}>{date.format(new Date(workout.start))}</time></span>
-              </li>)}
-            </ul>
-          </section>}
-        </div>}
+      </div> : <div className="grid gap-3 lg:grid-cols-2">{visibleMetrics.map(card)}</div>}
+      {workouts.length > 0 && <section className="glass-panel rounded-2xl p-4 sm:p-5" aria-label={copy.workouts}>
+        <h2 className="font-semibold text-theme-primary">{copy.workouts}</h2>
+        <ul className="mt-2 max-h-64 divide-y divide-[var(--ui-border)] overflow-y-auto text-sm text-theme-secondary">
+          {workouts.map((workout, index) => {
+            const label = copy.workoutTypes[workout.label as keyof ActivityCopy["workoutTypes"]]
+              ?? (/^[a-z_]+$/.test(workout.label) && workout.label !== "other" ? workout.label.replaceAll("_", " ") : copy.workoutName);
+            const stats = [
+              workout.minutes == null ? null : formatValue(workout.minutes, "min", language),
+              workout.meters == null ? null : formatValue(workout.meters, "m", language),
+              workout.kcal == null ? null : formatValue(workout.kcal, "kcal", language),
+            ].filter(value => value !== null);
+            return <li key={workout.source + workout.start + index}
+              className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-2">
+              <div>
+                <span className="font-medium text-theme-primary">{workout.title || label}</span>
+                <p className="text-xs">{copy.sources[workout.source]}</p>
+              </div>
+              <div className="sm:text-end">
+                {stats.length > 0 && <p className="tabular-nums">{stats.join(" · ")}</p>}
+                <time dateTime={workout.start} className="text-xs">{date.format(new Date(workout.start))}</time>
+              </div>
+            </li>;
+          })}
+        </ul>
+      </section>}
+      {availableExtras.length > 0 && <details className="glass-panel space-y-3 rounded-2xl p-4 sm:p-5"
+        onToggle={event => setExtrasOpen(event.currentTarget.open)}>
+        <summary className="w-fit cursor-pointer py-1 font-semibold text-theme-primary">{copy.extraDetails}</summary>
+        {extrasOpen && <div className="grid gap-3 lg:grid-cols-2">{availableExtras.map(card)}</div>}
       </details>}
     </div>
   );

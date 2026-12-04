@@ -2,9 +2,9 @@ export const activityPeriods = ["24h", "7d", "30d", "90d", "all"] as const;
 export type ActivityPeriod = (typeof activityPeriods)[number];
 export type ActivitySource = "archive" | "mi_fitness" | "android" | "health_connect";
 
-export const mainMetrics = ["steps", "distance", "sleep", "heart_rate", "spo2"] as const;
-export const archiveMetrics = ["active_calories", "stress", "resting_heart_rate"] as const;
-export type ActivityMetric = (typeof mainMetrics)[number] | (typeof archiveMetrics)[number];
+export const mainMetrics = ["steps", "distance", "sleep", "heart_rate", "spo2", "active_calories"] as const;
+export const extraMetrics = ["total_calories", "stress", "resting_heart_rate"] as const;
+export type ActivityMetric = (typeof mainMetrics)[number] | (typeof extraMetrics)[number];
 
 export type ActivityPoint = {
   at: string;
@@ -44,7 +44,16 @@ export type ActivityData = {
   last_synced_at?: string | null;
   series: ActivitySeries[];
   sleep_sessions: SleepSession[];
-  workouts: { start: string; end: string | null; source: ActivitySource; label: string; minutes: number | null }[];
+  workouts: {
+    start: string;
+    end: string | null;
+    source: ActivitySource;
+    label: string;
+    minutes: number | null;
+    title?: string;
+    meters?: number;
+    kcal?: number;
+  }[];
 };
 
 const messages = {
@@ -55,16 +64,16 @@ const messages = {
     details: "Pokaż dane", time: "Czas", source: "Źródło", value: "Wartość", noValue: "Brak pomiaru",
     partial: "Niepełny okres", coverage: "Dni z danymi", daySamples: "Liczba próbek",
     perMonth: "Według miesięcy", perDay: "Według dni", raw: "Odczyty", perHour: "Według godzin",
-    lastSession: "Przebieg sesji snu", sleepNight: "Sesja snu", workoutName: "Aktywność", archiveDetails: "Szczegóły archiwum",
+    lastSession: "Przebieg sesji snu", sleepNight: "Sesja snu", workoutName: "Aktywność", extraDetails: "Dodatkowe pomiary",
     phases: "Fazy snu", score: "Wynik snu", noStages: "Brak danych o fazach.", workouts: "Treningi",
     periods: { "24h": "24 godziny", "7d": "7 dni", "30d": "30 dni", "90d": "90 dni", all: "Całość" },
-    sources: { archive: "Archiwum Mi Fitness", mi_fitness: "Mi Fitness", android: "Android", health_connect: "Health Connect · suma dobowa" },
+    sources: { archive: "Archiwum Mi Fitness", mi_fitness: "Mi Fitness", android: "Android", health_connect: "Health Connect" },
     metrics: { steps: "Kroki", sleep: "Sen", heart_rate: "Tętno", spo2: "SpO₂",
-      distance: "Dystans", active_calories: "Kalorie aktywne", stress: "Stres",
+      distance: "Dystans", active_calories: "Kalorie aktywne", total_calories: "Kalorie całkowite", stress: "Stres",
       resting_heart_rate: "Tętno spoczynkowe" },
     stages: { awake: "Czuwanie", light: "Lekki", deep: "Głęboki", rem: "REM",
-      sleeping: "Sen", unknown: "Nieznana faza" },
-    workoutTypes: { outdoor_walking: "Spacer na zewnątrz", free_training: "Trening dowolny" },
+      sleeping: "Sen", awake_in_bed: "Czuwanie w łóżku", out_of_bed: "Poza łóżkiem", unknown: "Nieznana faza" },
+    workoutTypes: { outdoor_walking: "Spacer na zewnątrz", free_training: "Trening dowolny", walking: "Spacer", running: "Bieg", biking: "Jazda na rowerze", strength_training: "Trening siłowy" },
   },
   en: {
     tab: "User activity", shortTab: "Activity", range: "Activity range", loading: "Loading activity…",
@@ -73,16 +82,16 @@ const messages = {
     details: "Show data", time: "Time", source: "Source", value: "Value", noValue: "No measurement",
     partial: "Partial period", coverage: "Days with data", daySamples: "Sample count",
     perMonth: "By month", perDay: "By day", raw: "Readings", perHour: "By hour",
-    lastSession: "Sleep session timeline", sleepNight: "Sleep session", workoutName: "Activity", archiveDetails: "Archive details",
+    lastSession: "Sleep session timeline", sleepNight: "Sleep session", workoutName: "Activity", extraDetails: "Additional measurements",
     phases: "Sleep stages", score: "Sleep score", noStages: "No sleep stage data.", workouts: "Workouts",
     periods: { "24h": "24 hours", "7d": "7 days", "30d": "30 days", "90d": "90 days", all: "All time" },
-    sources: { archive: "Mi Fitness archive", mi_fitness: "Mi Fitness", android: "Android", health_connect: "Health Connect · daily total" },
+    sources: { archive: "Mi Fitness archive", mi_fitness: "Mi Fitness", android: "Android", health_connect: "Health Connect" },
     metrics: { steps: "Steps", sleep: "Sleep", heart_rate: "Heart rate", spo2: "SpO₂",
-      distance: "Distance", active_calories: "Active calories", stress: "Stress",
+      distance: "Distance", active_calories: "Active calories", total_calories: "Total calories", stress: "Stress",
       resting_heart_rate: "Resting heart rate" },
     stages: { awake: "Awake", light: "Light", deep: "Deep", rem: "REM",
-      sleeping: "Asleep", unknown: "Unknown stage" },
-    workoutTypes: { outdoor_walking: "Outdoor walk", free_training: "Free training" },
+      sleeping: "Asleep", awake_in_bed: "Awake in bed", out_of_bed: "Out of bed", unknown: "Unknown stage" },
+    workoutTypes: { outdoor_walking: "Outdoor walk", free_training: "Free training", walking: "Walk", running: "Run", biking: "Cycling", strength_training: "Strength training" },
   },
   de: {
     tab: "Nutzeraktivität", shortTab: "Aktivität", range: "Zeitraum", loading: "Aktivitätsdaten werden geladen…",
@@ -91,16 +100,16 @@ const messages = {
     details: "Daten anzeigen", time: "Zeit", source: "Quelle", value: "Wert", noValue: "Keine Messung",
     partial: "Unvollständiger Zeitraum", coverage: "Tage mit Daten", daySamples: "Anzahl der Messungen",
     perMonth: "Nach Monat", perDay: "Nach Tag", raw: "Messwerte", perHour: "Nach Stunde",
-    lastSession: "Verlauf der Schlafsitzung", sleepNight: "Schlafsitzung", workoutName: "Aktivität", archiveDetails: "Archivdetails",
+    lastSession: "Verlauf der Schlafsitzung", sleepNight: "Schlafsitzung", workoutName: "Aktivität", extraDetails: "Weitere Messwerte",
     phases: "Schlafphasen", score: "Schlafbewertung", noStages: "Keine Schlafphasendaten.", workouts: "Trainingseinheiten",
     periods: { "24h": "24 Stunden", "7d": "7 Tage", "30d": "30 Tage", "90d": "90 Tage", all: "Gesamter Zeitraum" },
-    sources: { archive: "Mi Fitness-Archiv", mi_fitness: "Mi Fitness", android: "Android", health_connect: "Health Connect · Tagessumme" },
+    sources: { archive: "Mi Fitness-Archiv", mi_fitness: "Mi Fitness", android: "Android", health_connect: "Health Connect" },
     metrics: { steps: "Schritte", sleep: "Schlaf", heart_rate: "Herzfrequenz", spo2: "SpO₂",
-      distance: "Strecke", active_calories: "Aktive Kalorien", stress: "Stress",
+      distance: "Strecke", active_calories: "Aktive Kalorien", total_calories: "Gesamtkalorien", stress: "Stress",
       resting_heart_rate: "Ruheherzfrequenz" },
     stages: { awake: "Wach", light: "Leicht", deep: "Tief", rem: "REM",
-      sleeping: "Schlafend", unknown: "Unbekannte Schlafphase" },
-    workoutTypes: { outdoor_walking: "Spaziergang im Freien", free_training: "Freies Training" },
+      sleeping: "Schlafend", awake_in_bed: "Wach im Bett", out_of_bed: "Außerhalb des Bettes", unknown: "Unbekannte Schlafphase" },
+    workoutTypes: { outdoor_walking: "Spaziergang im Freien", free_training: "Freies Training", walking: "Spaziergang", running: "Lauf", biking: "Radfahren", strength_training: "Krafttraining" },
   },
 };
 

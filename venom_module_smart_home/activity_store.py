@@ -20,12 +20,13 @@ _UNITS = {
     "spo2": "%",
     "distance": "m",
     "active_calories": "kcal",
+    "total_calories": "kcal",
     "stress": "score",
 }
-_DAY_TOTALS = {"steps", "sleep", "distance", "active_calories"}
+_DAY_TOTALS = {"steps", "sleep", "distance", "active_calories", "total_calories"}
 _MONTH_TOTALS = _DAY_TOTALS - {"sleep"}
 _PERIOD_DAYS = {"7d": 7, "30d": 30, "90d": 90}
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _MAX_SLEEP_SESSIONS = 14
 _MAX_WORKOUTS = 50
 _Key = TypeVar("_Key", date, datetime)
@@ -69,6 +70,9 @@ def _initialize(connection: sqlite3.Connection) -> None:
     version = connection.execute("PRAGMA user_version").fetchone()[0]
     if version == _SCHEMA_VERSION:
         return
+    if version == 1:
+        _initialize_health_deletions(connection)
+        return
     if version != 0:
         raise ValueError(f"Unsupported activity database version: {version}")
     connection.execute(
@@ -95,7 +99,74 @@ def _initialize(connection: sqlite3.Connection) -> None:
     connection.execute(
         "CREATE INDEX activity_records_day ON activity_records(day) WHERE day IS NOT NULL"
     )
+    _initialize_health_deletions(connection)
+
+
+def _initialize_health_deletions(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """
+        CREATE TABLE activity_health_deletions (
+            metric TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            sequence INTEGER NOT NULL,
+            PRIMARY KEY (metric, external_id)
+        )
+        """
+    )
     connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+
+
+def record_health_deletions(
+    connection: sqlite3.Connection, deletions: Iterable[tuple[str, str]], version: tuple[int, int]
+) -> None:
+    """Remember removals so delayed phone deliveries cannot recreate an older record."""
+    for metric, identifier in deletions:
+        connection.execute(
+            """
+            INSERT INTO activity_health_deletions (metric, external_id, revision, sequence)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(metric, external_id) DO UPDATE SET
+                revision = excluded.revision,
+                sequence = excluded.sequence
+            WHERE (excluded.revision, excluded.sequence) > (revision, sequence)
+            """,
+            (metric, identifier, *version),
+        )
+        # Heart rate samples use the original record identifier followed by "#<time>".
+        connection.execute(
+            """
+            DELETE FROM activity_records
+            WHERE source = 'health_connect' AND metric = ? AND day IS NULL
+                AND (external_id = ? OR (external_id >= ? AND external_id < ?))
+                AND (source_updated, json_extract(details, '$.sequence')) <= (?, ?)
+            """,
+            (metric, identifier, identifier + "#", identifier + "$", *version),
+        )
+
+
+def live_records(
+    connection: sqlite3.Connection,
+    records: Iterable[ActivityRecord],
+    version: tuple[int, int],
+) -> Iterator[ActivityRecord]:
+    for record in records:
+        if record.day is None:
+            parent = (
+                record.external_id.split("#", 1)[0]
+                if record.metric == "heart_rate"
+                else record.external_id
+            )
+            deleted = connection.execute(
+                """
+                SELECT 1 FROM activity_health_deletions
+                WHERE metric = ? AND external_id IN (?, ?) AND (revision, sequence) >= (?, ?)
+                """,
+                (record.metric, record.external_id, parent, *version),
+            ).fetchone()
+            if deleted:
+                continue
+        yield record
 
 
 def upsert_records(connection: sqlite3.Connection, records: Iterable[ActivityRecord]) -> int:
@@ -411,6 +482,11 @@ def _workout(item: sqlite3.Row) -> dict[str, Any]:
         "source": item["source"],
         "label": details.get("label", ""),
         "minutes": item["value"],
+        **{
+            field: details[field]
+            for field in ("title", "meters", "kcal")
+            if details.get(field) is not None
+        },
     }
 
 
@@ -442,7 +518,7 @@ def activity_data(
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         if version == 0:
             return data
-        if version != _SCHEMA_VERSION:
+        if version not in (1, _SCHEMA_VERSION):
             raise ValueError(f"Unsupported activity database version: {version}")
         latest = connection.execute(
             "SELECT MAX(COALESCE(end_at, start_at)) FROM activity_records "
@@ -457,6 +533,12 @@ def activity_data(
         last_sync = connection.execute(
             "SELECT MAX(source_updated) FROM activity_records WHERE source = 'health_connect'"
         ).fetchone()[0]
+        if version == _SCHEMA_VERSION:
+            last_deletion = connection.execute(
+                "SELECT MAX(revision) FROM activity_health_deletions"
+            ).fetchone()[0]
+            if last_deletion is not None:
+                last_sync = max(last_sync or last_deletion, last_deletion)
         if last_sync is not None:
             data["last_synced_at"] = _utc_iso(
                 datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=last_sync)

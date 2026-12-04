@@ -27,6 +27,8 @@ const stageStyles: Record<string, string> = {
   light: "bg-indigo-400",
   deep: "bg-violet-600",
   sleeping: "bg-sky-600",
+  awake_in_bed: "bg-amber-500",
+  out_of_bed: "bg-slate-400",
   unknown: "bg-theme-overlay-strong",
 };
 
@@ -83,7 +85,8 @@ export function ActivityChart({ metric, series, period, timezone, copy, language
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const { theme } = useTheme();
-  const bar = metric === "steps" || metric === "sleep" || metric === "distance" || metric === "active_calories";
+  const bar = metric === "steps" || metric === "sleep" || metric === "distance" ||
+    metric === "active_calories" || metric === "total_calories";
   const unit = series[0]?.unit;
   useEffect(() => {
     let destroyChart: (() => void) | undefined;

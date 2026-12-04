@@ -1,45 +1,27 @@
-"""Private HTTPS receiver for Life Dashboard's daily Health Connect totals."""
+"""Private HTTPS receiver for Life Dashboard Health Connect data."""
 
 from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import os
 import sqlite3
-from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import FastAPI, HTTPException, Request, Response
-from pydantic import AwareDatetime, BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from venom_core.core.module_data_policy import (
     ensure_module_mutation_allowed,
     resolve_module_state_path,
 )
 
-from ..activity_store import ActivityRecord, open_store, upsert_records
+from ..activity_life_dashboard import SyncBatch, parse_sync
+from ..activity_store import live_records, open_store, record_health_deletions, upsert_records
 
 SYNC_PATH = "/api/v1/smart-home/activity/sync"
 _MAX_BYTES = 10 * 1024 * 1024
-_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _NO_STORE = {"Cache-Control": "no-store"}
-
-
-class _DailyTotal(BaseModel):
-    day: date = Field(alias="date")
-    steps: Annotated[int, Field(strict=True, ge=0, le=2**53 - 1)] | None = None
-    distance_meters: Annotated[float, Field(strict=True, ge=0, le=2**53 - 1)] | None = None
-
-
-class _Payload(BaseModel):
-    source: Literal["health_connect"]
-    timestamp: AwareDatetime
-    timezone: Annotated[str, Field(min_length=1, max_length=128)] | None = None
-    sequence: Annotated[int, Field(strict=True, ge=0, le=2**63 - 1)]
-    daily_totals: Annotated[list[_DailyTotal], Field(max_length=400)]
 
 
 def _error(status: int, code: str) -> HTTPException:
@@ -61,60 +43,13 @@ async def _body(request: Request) -> bytes:
     return bytes(body)
 
 
-def _records(body: bytes, zone: ZoneInfo) -> list[ActivityRecord]:
-    data = json.loads(body)
-    if not isinstance(data, dict) or data.get("source") != "health_connect":
-        raise ValueError("Unsupported source")
-    if data.get("test") is True or "daily_totals" not in data:
-        return []
-
-    payload = _Payload.model_validate(data)
-    try:
-        if payload.timezone is not None:
-            zone = ZoneInfo(payload.timezone)
-    except ZoneInfoNotFoundError as exc:
-        raise ValueError("Invalid snapshot time zone") from exc
-    timestamp = payload.timestamp.astimezone(UTC)
-    # Reject future clock errors while accepting queued snapshots and older backfill days.
-    if timestamp < _EPOCH or timestamp > datetime.now(UTC) + timedelta(minutes=10):
-        raise ValueError("Invalid snapshot time")
-    sender_day = timestamp.astimezone(zone).date()
-    revision = (timestamp - _EPOCH) // timedelta(microseconds=1)
-    records = []
-    seen = set()
-    for total in payload.daily_totals:
-        if total.day < _EPOCH.date() or total.day > sender_day or total.day in seen:
-            raise ValueError("Invalid snapshot day")
-        seen.add(total.day)
-        day = total.day.isoformat()
-        start = datetime.combine(total.day, time.min, tzinfo=zone).astimezone(UTC)
-        details = {
-            "source_updated": revision,
-            "sequence": payload.sequence,
-            "partial": total.day == sender_day,
-        }
-        for metric, value in (("steps", total.steps), ("distance", total.distance_meters)):
-            if value is not None:
-                records.append(
-                    ActivityRecord(
-                        metric=metric,
-                        source="health_connect",
-                        external_id=day,
-                        start=start,
-                        end=None,
-                        value=value,
-                        day=day,
-                        details=details,
-                    )
-                )
-    return records
-
-
-def _store(records: list[ActivityRecord]) -> None:
+def _store(batch: SyncBatch) -> None:
     ensure_module_mutation_allowed(module_id="smart_home", operation_name="activity_sync")
     path = resolve_module_state_path(module_id="smart_home", file_name="activity.sqlite3")
     with open_store(path) as connection:
-        upsert_records(connection, records)
+        version = (batch.revision, batch.sequence)
+        record_health_deletions(connection, batch.deleted, version)
+        upsert_records(connection, live_records(connection, batch.records, version))
 
 
 def _signing_secret() -> bytes:
@@ -151,12 +86,12 @@ def create_app() -> FastAPI:
             raise _error(401, "invalid_activity_signature")
 
         try:
-            records = _records(body, zone)
+            batch = await run_in_threadpool(parse_sync, body, zone)
         except (ValueError, OverflowError) as exc:
             raise _error(422, "invalid_activity_snapshot") from exc
-        if records:
+        if batch is not None and (batch.records or batch.deleted):
             try:
-                await run_in_threadpool(_store, records)
+                await run_in_threadpool(_store, batch)
             except PermissionError as exc:
                 raise _error(403, "activity_mutation_disabled") from exc
             except (OSError, sqlite3.Error, ValueError) as exc:
