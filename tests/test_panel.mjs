@@ -706,6 +706,30 @@ test("only requests personal activity after selecting the enabled tab and uses t
   assert.equal(Boolean(screen.queryByRole("region", { name: "Dystans" })), false);
 });
 
+test("refreshes visible activity when the browser returns to the panel", async (t) => {
+  t.after(cleanup);
+  const visibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  t.after(() => {
+    if (visibility) Object.defineProperty(document, "visibilityState", visibility);
+    else Reflect.deleteProperty(document, "visibilityState");
+  });
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async (path) => {
+    if (path.endsWith("/devices")) return Response.json([]);
+    if (path.endsWith("/activity/capabilities")) return Response.json({ enabled: true });
+    requests += 1;
+    return activityResponse("7d", 300 + requests);
+  });
+
+  render(createElement(SmartHomePage));
+  fireEvent.click(await screen.findByRole("tab", { name: "Aktywność użytkownika" }));
+  const steps = within(await screen.findByRole("region", { name: "Kroki" }));
+  assert.ok(await steps.findByText("301"));
+  fireEvent(document, new Event("visibilitychange"));
+  assert.ok(await steps.findByText("302"));
+});
+
 test("keeps activity hidden when the personal endpoint is disabled", async (t) => {
   t.after(cleanup);
   let checked = false;

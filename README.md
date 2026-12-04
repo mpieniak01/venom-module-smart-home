@@ -191,11 +191,19 @@ Fitness, lokalne próbki i bieżąca synchronizacja mają osobne serie. Dzień z
 końca eksportu albo z bieżącej próbki może obejmować tylko część doby.
 
 Aby włączyć zakładkę, ustaw `VENOM_SMART_HOME_ACTIVITY_ENABLED=1` w środowisku
-backendu. Wracaj do niej przez lokalne wejście Venoma w profilu `secure`.
-Wejście `trusted_lan`, w tym jego adres loopback, zachowuje dostęp do urządzeń
-Smart Home, a zakładkę osobistą pokazuje tylko prywatne wejście. Strefę osi
-czasowej można ustawić przez `VENOM_SMART_HOME_ACTIVITY_TIMEZONE`.
-Domyślną wartością jest `Europe/Warsaw`.
+backendu. Dostęp do aktywności podlega tej samej polityce operatora Venoma
+co urządzenia Smart Home. Profil `secure` udostępnia ją przez wejście lokalne,
+a profil `trusted_lan` przez skonfigurowane adresy panelu w zaufanej sieci.
+
+Otwórz **Smart Life → Aktywność użytkownika** w tym samym panelu co urządzenia.
+W instalacji dev na porcie `3300` użyj na PC
+`http://127.0.0.1:3300/smart-life`, a na telefonie tego samego portu i ścieżki
+pod adresem LAN komputera. Oba adresy korzystają z tej samej instancji Venoma,
+tego samego API i tej samej bazy. Dostęp wynika z profilu Venoma.
+
+Widoczna zakładka odświeża się co 30 sekund i po powrocie do panelu. Nowe
+pomiary pojawiają się po synchronizacji telefonu. Strefę osi czasowej można
+ustawić przez `VENOM_SMART_HOME_ACTIVITY_TIMEZONE`, domyślnie `Europe/Warsaw`.
 
 Z katalogu głównego Venoma uruchom najpierw podgląd importu.
 

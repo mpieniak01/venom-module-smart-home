@@ -195,15 +195,38 @@ export function ActivityView({ language, period, setPeriod, revision }: {
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ period });
-    void fetch(api + "/activity/series?" + params, { signal: controller.signal, cache: "no-store" })
-      .then(async response => {
+    let pending = false;
+    async function load() {
+      if (pending || controller.signal.aborted) return;
+      pending = true;
+      try {
+        const response = await fetch(api + "/activity/series?" + params, {
+          signal: controller.signal, cache: "no-store",
+        });
+        if (response.status === 403 && !controller.signal.aborted) {
+          setResult({ key });
+          return;
+        }
         if (!response.ok) throw new Error("Activity request failed");
         const data = await response.json() as ActivityData;
         if (!controller.signal.aborted) setResult({ key, data });
-      }).catch(() => {
-        if (!controller.signal.aborted) setResult({ key });
-      });
-    return () => controller.abort();
+      } catch {
+        if (!controller.signal.aborted) setResult(current => current?.key === key ? current : { key });
+      } finally {
+        pending = false;
+      }
+    }
+    function refreshVisible() {
+      if (document.visibilityState === "visible") void load();
+    }
+    void load();
+    const timer = window.setInterval(refreshVisible, 30_000);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
   }, [key, period]);
 
   const seriesByMetric = useMemo(() => {

@@ -81,19 +81,27 @@ def test_activity_router_does_not_accept_untrusted_host(monkeypatch, headers):
         assert denied.json() == {"detail": "activity_local_access_required"}
 
 
-def test_trusted_lan_entry_cannot_read_activity_even_via_loopback(client, monkeypatch):
+@pytest.mark.parametrize("base_url", [LOCAL_URL, "http://192.168.1.10:3300"])
+def test_activity_uses_smart_home_operator_policy(client, monkeypatch, tmp_path, base_url):
     monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_ENABLED", "true")
     monkeypatch.setattr(transport_access, "SETTINGS", SimpleNamespace(
         VENOM_OPERATOR_ACCESS="trusted_lan",
-        VENOM_LAN_ORIGINS=LOCAL_URL,
+        VENOM_LAN_ORIGINS=f"{LOCAL_URL},http://192.168.1.10:3300",
     ))
+    monkeypatch.setattr(activity, "resolve_module_state_path", lambda **_: tmp_path / "activity.db")
     proxy_headers = {
         "X-Venom-Proxy": "1",
         "X-Venom-Client-Address": "127.0.0.1",
         "X-Venom-Shared-Entry": "1",
     }
-    assert client.get(f"{PREFIX}/capabilities", headers=proxy_headers).json() == {"enabled": False}
-    assert client.get(f"{PREFIX}/series", headers=proxy_headers).status_code == 403
+    capabilities = f"{base_url}{PREFIX}/capabilities"
+    series = f"{base_url}{PREFIX}/series"
+    assert client.get(capabilities, headers=proxy_headers).json() == {"enabled": True}
+    assert client.get(series, headers=proxy_headers).status_code == 200
+    cross_site = proxy_headers | {"Sec-Fetch-Site": "cross-site"}
+    assert client.get(series, headers=cross_site).status_code == 403
+    unlisted = proxy_headers | {"Host": "other.example"}
+    assert client.get(series, headers=unlisted).status_code == 403
 
 
 def test_read_errors_do_not_expose_storage_details(client, monkeypatch, tmp_path, caplog):
