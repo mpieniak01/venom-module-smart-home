@@ -10,7 +10,7 @@ def test_manifest_contract() -> None:
 
     assert payload["module_id"] == "smart_home"
     assert payload["backend"]["router_import"] == "venom_module_smart_home.api.smart_home:router"
-    assert payload["frontend"]["nav_path"] == "/smart-home"
+    assert payload["frontend"]["nav_path"] == "/smart-life"
 
     policy = payload["backend"]["data_policy"]
     assert policy["storage_mode"] == "core_prefixed"

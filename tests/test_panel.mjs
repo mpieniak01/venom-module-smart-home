@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { createElement } from "react";
 
 const { default: SmartHomePage } = createRequire(import.meta.url)(
-  "../../../web-next/optional-modules/venom-module-smart-home/page.tsx",
+  "../../../web-next/optional-modules/venom-module-smart-life/page.tsx",
 );
 
 function mockFetch(t, handler) {
@@ -103,7 +103,7 @@ test("shows chart cards for recorded PM2.5 and light activity", async (t) => {
 
   render(createElement(SmartHomePage));
   await screen.findByText("Home Assistant · online");
-  fireEvent.click(screen.getByRole("tab", { name: "Historia" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Historia domu" }));
   const air = await screen.findByRole("region", { name: "Trend PM2.5" });
   assert.ok(within(air).getByRole("img", { name: "Trend PM2.5" }));
   assert.ok(within(air).getByText("42 µg/m³"));
@@ -393,7 +393,7 @@ test("renders camera detections and does not print encoded event states as senso
   ] }]));
   render(createElement(SmartHomePage));
   await screen.findByText("Home Assistant · online");
-  fireEvent.click(screen.getByRole("tab", { name: "Historia" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Historia domu" }));
   assert.ok(await screen.findByText("Wykrycie ruchu"));
   assert.ok(screen.getByText("Wykryto"));
   assert.equal(screen.queryByText("detected"), null);
@@ -657,8 +657,9 @@ test("only requests personal activity after selecting the enabled tab and uses t
   render(createElement(SmartHomePage));
   const activityTab = await screen.findByRole("tab", { name: "Aktywność użytkownika" });
   assert.equal(requests.length, 0);
-  fireEvent.keyDown(screen.getByRole("tab", { name: "Urządzenia" }), { key: "End" });
-  assert.equal(document.activeElement, activityTab);
+  fireEvent.keyDown(screen.getByRole("tab", { name: "Smart Home" }), { key: "End" });
+  assert.equal(document.activeElement?.id, activityTab.id);
+  assert.equal(Boolean(screen.queryByRole("tablist", { name: "Smart Home" })), false);
   assert.equal(activityTab.getAttribute("aria-selected"), "true");
   await waitFor(() => assert.equal(requests.length, 1));
   assert.equal(requests[0].period, "7d");
@@ -671,9 +672,9 @@ test("only requests personal activity after selecting the enabled tab and uses t
   assert.equal(steps.queryByText("123"), null);
   assert.ok(steps.getByText(/Niepełny okres/));
   fireEvent.click(steps.getByText("Pokaż dane"));
-  await waitFor(() => assert.ok(steps.getByRole("table")));
+  await waitFor(() => assert.ok(steps.queryByRole("table")));
   assert.ok(steps.getByText("123"));
-  assert.equal(screen.queryByText(/Home Assistant nie odpowiada/), null);
+  assert.equal(Boolean(screen.queryByText(/Home Assistant nie odpowiada/)), false);
   assert.equal(requests[0].signal.aborted, true);
   await act(async () => first.resolve(activityResponse("7d", 999)));
   assert.equal(steps.queryByText("999"), null);
@@ -694,7 +695,7 @@ test("only requests personal activity after selecting the enabled tab and uses t
 
   fireEvent.change(screen.getByRole("combobox", { name: "Zakres aktywności" }), { target: { value: "24h" } });
   await waitFor(() => assert.equal(requests.at(-1).period, "24h"));
-  assert.equal(screen.queryByRole("region", { name: "Dystans" }), null);
+  assert.equal(Boolean(screen.queryByRole("region", { name: "Dystans" })), false);
 });
 
 test("keeps activity hidden when the personal endpoint is disabled", async (t) => {

@@ -20,12 +20,14 @@ import { Scenes } from "./scenes";
 import { TelevisionDetails } from "./television";
 import { TelevisionRemote } from "./television-remote";
 
-const baseTabs = ["devices", "history", "scenes"] as const;
-type Tab = (typeof baseTabs)[number] | "activity";
+const homeTabs = ["devices", "history", "scenes"] as const;
+const areas = ["home", "activity"] as const;
+type HomeTab = (typeof homeTabs)[number];
+type Area = (typeof areas)[number];
 
 const messages = {
   pl: {
-    controls: "Sterowanie", refresh: "Odśwież", loading: "Sprawdzam połączenie z Home Assistantem…",
+    homeHistory: "Historia domu", controls: "Sterowanie", refresh: "Odśwież", loading: "Sprawdzam połączenie z Home Assistantem…",
     pending: "Oczekiwanie na potwierdzenie zmiany stanu.",
     accepted: "Home Assistant przyjął polecenie.",
     online: "Home Assistant · online",
@@ -43,7 +45,7 @@ const messages = {
       returning: "Wraca do bazy", error: "Błąd" },
   },
   en: {
-    controls: "Controls", refresh: "Refresh", loading: "Checking the connection to Home Assistant…",
+    homeHistory: "Home history", controls: "Controls", refresh: "Refresh", loading: "Checking the connection to Home Assistant…",
     pending: "Waiting for state confirmation.",
     accepted: "Home Assistant accepted the command.",
     online: "Home Assistant · online",
@@ -61,7 +63,7 @@ const messages = {
       returning: "Returning to base", error: "Error" },
   },
   de: {
-    controls: "Steuerung", refresh: "Aktualisieren", loading: "Verbindung zu Home Assistant wird geprüft…",
+    homeHistory: "Hausverlauf", controls: "Steuerung", refresh: "Aktualisieren", loading: "Verbindung zu Home Assistant wird geprüft…",
     pending: "Warte auf Bestätigung des Gerätestatus.",
     accepted: "Home Assistant hat den Befehl angenommen.",
     online: "Home Assistant · online",
@@ -85,17 +87,19 @@ export default function SmartHomePage() {
   const copy = messages[language as keyof typeof messages] ?? messages.en;
   const details = detailsCopy[language as keyof typeof detailsCopy] ?? detailsCopy.en;
   const activity = activityCopy(language);
-  const [tab, setTab] = useState<Tab>("devices");
+  const [homeTab, setHomeTab] = useState<HomeTab>("devices");
+  const [area, setArea] = useState<Area>("home");
   const [activityEnabled, setActivityEnabled] = useState(false);
   const [activityPeriod, setActivityPeriod] = useState<ActivityPeriod>("7d");
   const [activityRevision, setActivityRevision] = useState(0);
-  const tabs: readonly Tab[] = activityEnabled ? [...baseTabs, "activity"] : baseTabs;
+  const tab = area === "activity" ? "activity" : homeTab;
   const [historyDevice, setHistoryDevice] = useState("");
   const [expandedDevice, setExpandedDevice] = useState<string>();
   const [period, setPeriod] = useState<Period>("24h");
   const [historyRevision, setHistoryRevision] = useState(0);
   const tabListRef = useRef<HTMLDivElement>(null);
-  const tabsRef = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
+  const tabsRef = useRef<Partial<Record<HomeTab, HTMLButtonElement | null>>>({});
+  const areaRef = useRef<Partial<Record<Area, HTMLButtonElement | null>>>({});
   const [devices, setDevices] = useState<Device[]>();
   const [refreshing, setRefreshing] = useState(false);
   const [issue, setIssue] = useState<ConnectionIssue>();
@@ -117,8 +121,9 @@ export default function SmartHomePage() {
   }, []);
 
   useEffect(() => {
+    if (area !== "home") return;
     const list = tabListRef.current;
-    const button = tabsRef.current[tab];
+    const button = tabsRef.current[homeTab];
     if (!button || !list) return;
 
     const revealTab = () => {
@@ -134,10 +139,10 @@ export default function SmartHomePage() {
     observer.observe(list);
     observer.observe(button);
     return () => observer.disconnect();
-  }, [tab]);
+  }, [area, homeTab]);
 
-  function selectTab(next: Tab, focus = false) {
-    setTab(next);
+  function selectTab(next: HomeTab, focus = false) {
+    setHomeTab(next);
     if (focus) tabsRef.current[next]?.focus({ preventScroll: true });
   }
 
@@ -351,7 +356,7 @@ export default function SmartHomePage() {
         }
       `}</style>
       <header className="flex items-center justify-between gap-2 sm:gap-4">
-        <h1 id="smart-home-heading" className="text-2xl font-semibold text-theme-primary sm:text-3xl">Smart Home</h1>
+        <h1 id="smart-home-heading" className="text-2xl font-semibold text-theme-primary sm:text-3xl">Smart Life</h1>
         <Button type="button" variant="outline" aria-label={copy.refresh} className="h-11" onClick={() => {
           if (tab === "activity") {
             setActivityRevision(revision => revision + 1);
@@ -365,43 +370,65 @@ export default function SmartHomePage() {
           <span className="hidden lg:block">{copy.refresh}</span>
         </Button>
       </header>
-      {tab !== "activity" && <div data-smart-home-status role="status" className="space-y-2 text-sm text-theme-secondary">
-        <p className="flex items-start gap-2">
-          {issue ? <WifiOff className="mt-0.5 size-4 shrink-0" aria-hidden /> :
-            devices ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-500" aria-hidden /> : null}
-          {issue ? copy.issues[issue] : devices ? copy.online : copy.loading}
-        </p>
-        {!issue && feedback && <p>{copy[feedback]}</p>}
-      </div>}
-      <div ref={tabListRef} role="tablist" aria-label="Smart Home"
-        className="relative flex min-w-0 gap-1 overflow-x-auto border-b border-theme p-1 pb-2 sm:gap-2">
-        {tabs.map((item, index) => (
-          <Button key={item} type="button" role="tab" id={"smart-home-tab-" + item}
-            aria-selected={tab === item} aria-controls={"smart-home-panel-" + item}
-            tabIndex={tab === item ? 0 : -1} variant={tab === item ? "secondary" : "ghost"}
+      {activityEnabled && <div role="tablist" aria-label="Smart Life"
+        className="flex items-center gap-1">
+        {areas.map((item, index) => (
+          <Button key={item} type="button" role="tab" id={"smart-life-tab-" + item}
+            aria-selected={area === item} aria-controls={"smart-life-panel-" + item}
             aria-label={item === "activity" ? activity.tab : undefined}
-            className="h-11 shrink-0 px-2 sm:px-4"
-            ref={element => { tabsRef.current[item] = element; }} onClick={() => selectTab(item)}
+            tabIndex={area === item ? 0 : -1} variant={area === item ? "secondary" : "ghost"}
+            className="h-11 shrink-0 px-3 sm:px-4"
+            ref={element => { areaRef.current[item] = element; }} onClick={() => setArea(item)}
             onKeyDown={event => {
-              const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 :
-                event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length :
-                event.key === "ArrowRight" ? (index + 1) % tabs.length : undefined;
-              if (next === undefined) return;
+              const next = event.key === "Home" ? areas[0] : event.key === "End" ? areas[1] :
+                event.key === "ArrowLeft" || event.key === "ArrowRight" ? areas[1 - index] : undefined;
+              if (!next) return;
               event.preventDefault();
-              selectTab(tabs[next], true);
-            }}>{item === "activity" ? (
+              setArea(next);
+              areaRef.current[next]?.focus({ preventScroll: true });
+            }}>{item === "home" ? "Smart Home" : (
               <>
                 <span aria-hidden="true" className="sm:hidden">{activity.shortTab}</span>
                 <span aria-hidden="true" className="hidden sm:inline">{activity.tab}</span>
               </>
-            ) : item === "scenes" ? details.scenes.tab : details[item]}</Button>
+            )}</Button>
         ))}
-      </div>
-      {activityEnabled && <section role="tabpanel" id="smart-home-panel-activity"
-        aria-labelledby="smart-home-tab-activity" hidden={tab !== "activity"}>
-        {tab === "activity" && <ActivityView language={language} period={activityPeriod}
+      </div>}
+      {activityEnabled && <section role="tabpanel" id="smart-life-panel-activity"
+        aria-labelledby="smart-life-tab-activity" hidden={area !== "activity"}>
+        {area === "activity" && <ActivityView language={language} period={activityPeriod}
           setPeriod={setActivityPeriod} revision={activityRevision} />}
       </section>}
+      <section id="smart-life-panel-home" role={activityEnabled ? "tabpanel" : undefined}
+        aria-labelledby={activityEnabled ? "smart-life-tab-home" : undefined}
+        className="space-y-3 sm:space-y-4" hidden={area !== "home"}>
+        {area === "home" && <div data-smart-home-status role="status" className="space-y-2 text-sm text-theme-secondary">
+          <p className="flex items-start gap-2">
+            {issue ? <WifiOff className="mt-0.5 size-4 shrink-0" aria-hidden /> :
+              devices ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-500" aria-hidden /> : null}
+            {issue ? copy.issues[issue] : devices ? copy.online : copy.loading}
+          </p>
+          {!issue && feedback && <p>{copy[feedback]}</p>}
+        </div>}
+        <div ref={tabListRef} role="tablist" aria-label="Smart Home"
+          className="relative flex min-w-0 gap-1 overflow-x-auto border-b border-theme p-1 pb-2 sm:gap-2">
+          {homeTabs.map((item, index) => (
+            <Button key={item} type="button" role="tab" id={"smart-home-tab-" + item}
+              aria-selected={homeTab === item} aria-controls={"smart-home-panel-" + item}
+              tabIndex={homeTab === item ? 0 : -1} variant={homeTab === item ? "secondary" : "ghost"}
+              className="h-11 shrink-0 px-2 sm:px-4"
+              ref={element => { tabsRef.current[item] = element; }} onClick={() => selectTab(item)}
+              onKeyDown={event => {
+                const next = event.key === "Home" ? 0 : event.key === "End" ? homeTabs.length - 1 :
+                  event.key === "ArrowLeft" ? (index + homeTabs.length - 1) % homeTabs.length :
+                  event.key === "ArrowRight" ? (index + 1) % homeTabs.length : undefined;
+                if (next === undefined) return;
+                event.preventDefault();
+                selectTab(homeTabs[next], true);
+              }}>{item === "history" ? copy.homeHistory : item === "scenes" ? details.scenes.tab : details.devices}
+            </Button>
+          ))}
+        </div>
       <section role="tabpanel" id="smart-home-panel-history" aria-labelledby="smart-home-tab-history"
         hidden={tab !== "history"}>
         {tab === "history" && <History devices={devices} deviceId={historyDevice}
@@ -537,6 +564,7 @@ export default function SmartHomePage() {
           );
         })}
       </div>
+      </section>
       </section>
     </section>
   );

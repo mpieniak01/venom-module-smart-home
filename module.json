@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "module_id": "smart_home",
-  "display_name": "Smart Home",
+  "display_name": "Smart Life",
   "backend": {
     "router_import": "venom_module_smart_home.api.smart_home:router",
     "module_api_version": "1.0.0",
@@ -9,18 +9,20 @@
     "data_policy": {
       "storage_mode": "core_prefixed",
       "mutation_guard": "core_environment_policy",
-      "state_files": ["activity.sqlite3"]
+      "state_files": [
+        "activity.sqlite3"
+      ]
     }
   },
   "frontend": {
     "feature_flag": "NEXT_PUBLIC_FEATURE_SMART_HOME",
-    "nav_path": "/smart-home",
-    "nav_label": "Smart Home",
+    "nav_path": "/smart-life",
+    "nav_label": "Smart Life",
     "nav_labels": {
-      "pl": "Smart Home",
-      "en": "Smart Home",
-      "de": "Smart Home"
+      "pl": "Smart Life",
+      "en": "Smart Life",
+      "de": "Smart Life"
     },
-    "component_import": "../../../modules/venom-module-smart-home/web-next/page"
+    "component_import": "../../../modules/venom-module-smart-life/web-next/page"
   }
 }

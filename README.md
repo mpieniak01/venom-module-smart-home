@@ -1,6 +1,6 @@
-# Smart Home w Venomie
+# Smart Life w Venomie
 
-Moduł udostępnia panel `/smart-home` i pobiera bieżące stany przez lokalne API Home Assistanta pod adresem `http://127.0.0.1:8123`.
+Moduł udostępnia panel `/smart-life` i pobiera bieżące stany przez lokalne API Home Assistanta pod adresem `http://127.0.0.1:8123`.
 
 ## Codzienna obsługa
 
@@ -18,6 +18,13 @@ Home Assistant może działać i zapisywać historię po zamknięciu Venoma. Po 
 
 Panel odświeża stany po zdarzeniach Home Assistanta przekazywanych przez backend. Po utracie strumienia przechodzi na odczyt przez REST co 10 sekund, gdy karta jest widoczna. Przy utracie połączenia ukrywa poprzednie stany i blokuje przełączniki do udanego odczytu. Przycisk **Odśwież** pozwala sprawdzić połączenie od razu.
 
+## Sekcje panelu
+
+**Smart Home** grupuje urządzenia, historię domu i sceny. **Aktywność użytkownika**
+jest dostępna w prywatnym profilu Venoma. Stary adres panelu `/smart-home`
+prowadzi do Smart Life. Dane i dotychczasowe integracje korzystają z klucza
+`smart_home`, prefiksu API `/api/v1/smart-home` i istniejącej bazy aktywności.
+
 ## Urządzenia i historia
 
 Na telefonie główne akcje są po lewej stronie karty, a nazwa otwiera szczegóły po prawej. Strzałka rozwija sterowanie jednej karty naraz. Poziome przeciągnięcie od dowolnego miejsca na suwaku zmienia obecną wartość o wielkość ruchu. Pionowy gest nad suwakiem przewija listę.
@@ -34,13 +41,13 @@ Home Assistant pozostaje centralą urządzeń, a Venom jest panelem codziennego 
 
 ## Włączenie modułu
 
-- Sklonuj to repozytorium jako `modules/venom-module-smart-home` w katalogu Venoma. Z katalogu głównego Venoma zainstaluj pakiet w środowisku backendu:
+- Sklonuj to repozytorium jako `modules/venom-module-smart-life` w katalogu Venoma. Z katalogu głównego Venoma zainstaluj pakiet w środowisku backendu:
 
   ```bash
-  .venv/bin/python -m pip install -e ./modules/venom-module-smart-home
+  .venv/bin/python -m pip install -e ./modules/venom-module-smart-life
   ```
 
-- Dopisz do listy `API_OPTIONAL_MODULES` wpis `manifest:/ścieżka/do/venom/modules/venom-module-smart-home/module.json`. Jeśli aktualizujesz Google Home Bridge, usuń z listy jego wpis i zastąp go wpisem Smart Home.
+- Dopisz do listy `API_OPTIONAL_MODULES` wpis `manifest:/ścieżka/do/venom/modules/venom-module-smart-life/module.json`. Jeśli aktualizujesz Google Home Bridge, usuń z listy jego wpis i zastąp go wpisem Smart Life.
 - Ustaw `NEXT_PUBLIC_FEATURE_SMART_HOME=true` w profilu frontendu Venoma. Po zapisaniu ustawień uruchom ponownie Venoma przez jego standardowy launcher.
 - W pliku `~/.config/venom/smart-home.token` zapisz token Home Assistanta dostępny tylko dla użytkownika backendu. Ustaw uprawnienia `600`.
 - W pliku `~/.config/venom/smart-home.json` zapisz wybrane encje.
@@ -170,7 +177,7 @@ philips_titan_youtube_music:
         media_content_id: "WKLEJ_LINK_DO_FILMU_LUB_TRANSMISJI"
 ```
 
-API Venoma używa prefiksu `/api/v1/smart-home`. Smart Home działa z komputera w profilu `secure` oraz dla operatorów na skonfigurowanym wejściu `trusted_lan`. Na telefonie podłączonym do tej samej zaufanej sieci Wi-Fi otwórz adres LAN panelu z końcówką `/smart-home`. Token Home Assistanta pozostaje w backendzie, a polecenia z LAN muszą pochodzić z tego samego originu, z którego otwarto panel.
+API Venoma używa prefiksu `/api/v1/smart-home`. Smart Home działa z komputera w profilu `secure` oraz dla operatorów na skonfigurowanym wejściu `trusted_lan`. Na telefonie podłączonym do tej samej zaufanej sieci Wi-Fi otwórz adres LAN panelu z końcówką `/smart-life`. Token Home Assistanta pozostaje w backendzie, a polecenia z LAN muszą pochodzić z tego samego originu, z którego otwarto panel.
 
 Instrukcję konfiguracji portu, dozwolonych adresów i zapory znajdziesz w [przewodniku LAN Venoma](https://github.com/mpieniak01/Venom/blob/main/docs/PL/HTTP_LAN_ACCESS.md).
 
@@ -193,8 +200,8 @@ Domyślną wartością jest `Europe/Warsaw`.
 Z katalogu głównego Venoma uruchom najpierw podgląd importu.
 
 ```bash
-PYTHONPATH=modules/venom-module-smart-home .venv/bin/python -m venom_module_smart_home.activity_import archive /ścieżka/do/MiFitness --dry-run
-PYTHONPATH=modules/venom-module-smart-home .venv/bin/python -m venom_module_smart_home.activity_import health-connect /ścieżka/do/próbki.json --dry-run
+PYTHONPATH=modules/venom-module-smart-life .venv/bin/python -m venom_module_smart_home.activity_import archive /ścieżka/do/MiFitness --dry-run
+PYTHONPATH=modules/venom-module-smart-life .venv/bin/python -m venom_module_smart_home.activity_import health-connect /ścieżka/do/próbki.json --dry-run
 ```
 
 Po sprawdzeniu liczby poprawnych wierszy powtórz wybrane polecenie bez
@@ -245,7 +252,7 @@ używa certyfikatu TLS z adresem loopback w SAN.
 mkdir -p ~/.config/venom
 (umask 077; set -o noclobber; openssl rand -hex 32 > ~/.config/venom/activity-sync.secret)
 export VENOM_SMART_HOME_ACTIVITY_SYNC_SECRET_FILE="$HOME/.config/venom/activity-sync.secret"
-PYTHONPATH=modules/venom-module-smart-home .venv/bin/python -m uvicorn \
+PYTHONPATH=modules/venom-module-smart-life .venv/bin/python -m uvicorn \
   venom_module_smart_home.api.activity_sync:create_app --factory \
   --host 127.0.0.1 --port 8899 --no-proxy-headers \
   --ssl-certfile /ścieżka/do/cert.pem --ssl-keyfile /ścieżka/do/key.pem
@@ -263,3 +270,12 @@ Wklej tekst sekretu w ustawienie **Signing secret** danego adresu i wykonaj
 uzupełnić wcześniejsze dni dostępne dla aplikacji. Przy wyłączonym PC aplikacja
 kolejkuje nieudane wysyłki w granicach pojemności swojej kolejki.
 [Konfiguracja podpisu i certyfikatu](https://github.com/owen282000/life-dashboard-companion-app/blob/main/docs/webhook.md#the-request)
+
+
+## Sprawdzanie powiązanych zmian Venoma w CI
+
+CI modułu domyślnie pobiera gałąź `main` Venoma. Gdy otwarty PR modułu
+zależy od osobnego PR-u Venoma, maintainer może ustawić zmienną repozytorium
+`VENOM_CORE_PR_REF` na pełny SHA testowanego commita hosta. Zmienna jest
+używana w przebiegach PR. Po scaleniu odpowiednich zmian w Venomie usuń ją,
+aby następne PR-y znów sprawdzały aktualną gałąź `main`.
