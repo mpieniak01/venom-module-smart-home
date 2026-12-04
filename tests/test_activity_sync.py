@@ -85,6 +85,71 @@ def test_persists_idempotent_daily_totals_and_keeps_source(receiver):
     assert activity_data(db, "24h", "Europe/Warsaw", now=at)["series"] == []
 
 
+def test_retains_raw_intervals_and_new_health_metrics_without_changing_daily_total(receiver):
+    client, db = receiver
+    sample = {"uuid": "sample", "source": "com.xiaomi.wearable", "time": "2026-01-03T08:00:00Z"}
+    payload = _envelope("2026-01-03T11:00:00Z", 5, {"date": "2026-01-03", "steps": 30})
+    payload.update({
+        "steps": [{"uuid": "interval", "source": sample["source"], "count": 60,
+                   "start_time": sample["time"], "end_time": "2026-01-03T08:01:00Z"}],
+        "skin_temperature": [{**sample, "delta_celsius": -0.5, "baseline_celsius": 32}],
+        "blood_pressure": [{**sample, "systolic": 119, "diastolic": 79}],
+        "resting_heart_rate": [{**sample, "bpm": 53}],
+    })
+    assert _post(client, payload).status_code == 204
+    assert _post(client, payload).status_code == 204
+    with closing(sqlite3.connect(db)) as connection:
+        records = {metric: (value, json.loads(details)) for metric, value, details
+                   in connection.execute("SELECT metric, value, details FROM activity_records")}
+    assert set(records) == {
+        "steps", "steps_sample", "skin_temperature_delta", "blood_pressure", "resting_heart_rate",
+    }
+    assert records["steps_sample"][0] == 60
+    assert records["steps_sample"][1]["origin"] == sample["source"]
+    assert records["skin_temperature_delta"][0] == -0.5
+    assert records["skin_temperature_delta"][1]["baseline_celsius"] == 32
+    assert records["blood_pressure"][1]["diastolic"] == 79
+    at = datetime(2026, 1, 3, 12, tzinfo=UTC)
+    result = activity_data(db, "7d", "Europe/Warsaw", now=at)
+    assert {series["metric"]: series["latest"]["value"] for series in result["series"]} == {
+        "steps": 30, "resting_heart_rate": 53,
+    }
+    later = _envelope("2026-01-03T12:00:00Z", 6)
+    later["deleted_records"] = [{"type": "steps", "uuid": "interval"}]
+    assert _post(client, later).status_code == 204
+    assert _post(client, payload).status_code == 204
+    with closing(sqlite3.connect(db)) as connection:
+        assert connection.execute(
+            "SELECT metric, value FROM activity_records WHERE metric LIKE 'steps%'"
+        ).fetchall() == [("steps", 30)]
+
+
+def test_keeps_open_phone_intervals_without_blocking_complete_records(receiver):
+    client, db = receiver
+    payload = _envelope("2026-01-03T11:00:00Z", 6, {"date": "2026-01-03", "steps": 30})
+    payload["steps"] = [{
+        "uuid": "phone-interval", "count": 30,
+        "start_time": "2026-01-03T09:00:00Z", "end_time": "2026-01-03T12:30:00Z",
+    }]
+    assert _post(client, payload).status_code == 204
+    with closing(sqlite3.connect(db)) as connection:
+        assert connection.execute(
+            "SELECT end_at, json_extract(details, '$.partial') FROM activity_records "
+            "WHERE metric = 'steps_sample'"
+        ).fetchone() == ("2026-01-03T12:30:00.000000+00:00", 1)
+    at = datetime(2026, 1, 3, 14, tzinfo=UTC)
+    result = activity_data(db, "7d", "Europe/Warsaw", now=at)
+    assert result["series"][0]["latest"]["value"] == 30
+    assert result["last_measurement_at"] is None
+
+
+def test_invalid_research_group_is_rejected(receiver):
+    client, _ = receiver
+    payload = _envelope("2026-01-03T11:00:00Z", 5)
+    payload["body_temperature"] = None
+    assert _post(client, payload).status_code == 422
+
+
 def test_reorders_snapshots_by_sequence_without_losing_backfill(receiver):
     client, db = receiver
     for at, sequence, days in [

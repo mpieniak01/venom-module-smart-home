@@ -186,7 +186,7 @@ Instrukcję konfiguracji portu, dozwolonych adresów i zapory znajdziesz w [prze
 
 Zakładka pokazuje kroki, dystans, sen, tętno, SpO₂ i kalorie aktywne. Ukończone
 treningi mają osobną listę. Kalorie całkowite, stres i tętno spoczynkowe
-pojawiają się w dodatkowych pomiarach, gdy źródło je udostępnia. Archiwum Mi
+pojawiają się w tej samej siatce kart, gdy źródło je udostępnia. Archiwum Mi
 Fitness, lokalne próbki i bieżąca synchronizacja mają osobne serie. Dzień z
 końca eksportu albo z bieżącej próbki może obejmować tylko część doby.
 
@@ -204,7 +204,15 @@ tego samego API i tej samej bazy. Dostęp wynika z profilu Venoma.
 Filtr **Bieżące / Wszystkie / Archiwum** obejmuje karty, wykresy, tabele,
 sesje snu i treningi. **Bieżące** pokazuje dostawy Life Dashboard z Health
 Connect, a **Archiwum** dane z archiwum Mi Fitness. Domyślne **Wszystkie**
-obejmuje także wcześniejsze importy jako osobne źródła.
+obejmuje także wcześniejsze importy jako osobne serie na wykresie.
+
+W zakresie **7, 30 i 90 dni** karta pokazuje **sumę / średnią dzienną**,
+zaokrąglone do pełnych jednostek, oraz liczbę dni z danymi. Gdy dostępne są
+archiwum i Health Connect, podsumowanie **Wszystkie** wybiera po jednej
+wartości na dzień i używa Health Connect tam, gdzie źródła się pokrywają.
+Brakujące dni nie wchodzą do średniej. Bieżące wartości z niepełnej doby
+są oznaczone. W **24 h** karta z bieżącymi danymi pokazuje ostatnią dostępną
+wartość. Dla kroków z próbki może to być suma z pojedynczej godziny.
 
 Widoczna zakładka odświeża się co 30 sekund i po powrocie do panelu. Nagłówek
 pokazuje osobno ostatni pomiar w bazie, ostatnią dostawę z telefonu i ostatni
@@ -251,8 +259,10 @@ serii. [Zasady sumowania w Health Connect](https://github.com/owen282000/life-da
 Life Dashboard Companion czyta dane z Android Health Connect i wysyła je
 bezpośrednio przez HTTPS. Venom zapisuje sumy dobowe kroków, dystansu, kalorii
 aktywnych i kalorii całkowitych. Odbiera też pojedyncze pomiary tętna i SpO₂,
-sesje i fazy snu oraz ukończone treningi. Jeśli aplikacja raportuje dystans lub
-kalorie dla konkretnego treningu, Venom pokazuje je w jego szczegółach.
+sesje i fazy snu oraz ukończone treningi. Jeśli źródło raportuje dystans lub
+kalorie dla konkretnego treningu, Venom pokazuje je przy sesji. Surowe
+przedziały kroków, dystansu i kalorii są zapisywane osobno do analizy.
+Odbiornik zachowuje przedział, który jeszcze trwa, z oznaczeniem niepełności.
 
 Odbiornik przetwarza korekty sum dobowych, pomiarów i usunięć według
 licznika wysyłek w obrębie jednej instalacji aplikacji. Opóźniona dostawa
@@ -294,6 +304,41 @@ telefonu albo reinstalacji aplikacji ustaw nowy sekret podpisu i zwiększ
 przykład z domyślnego `0` do `1`. Zrestartuj odbiornik i zapisz nowy sekret
 w telefonie. Zachowasz dotychczasową historię, a licznik nowej instalacji
 będzie mógł rozpocząć się od początku.
+
+
+### Dane do analizy lokalnej
+
+Zachowaj pełny eksport Mi Fitness w katalogu dostępnym tylko właścicielowi,
+poza checkoutem repozytorium. Eksport jest źródłem dla pól, które importer
+jeszcze pomija, w tym przebiegu tras GPS. Kopię działającej bazy wykonuj
+przez mechanizm SQLite Backup, który obejmuje także zatwierdzone wpisy
+z dziennika.
+
+Z katalogu głównego Venoma można ponownie wczytać archiwum do bazy aktualnego
+profilu. Próbne uruchomienie wypisuje liczbę rekordów i pominiętych wierszy.
+
+```bash
+export PYTHONPATH=modules/venom-module-smart-life
+.venv/bin/python -m venom_module_smart_home.activity_import archive /ścieżka/do/MiFitness --dry-run
+.venv/bin/python -m venom_module_smart_home.activity_import archive /ścieżka/do/MiFitness
+```
+
+Baza `activity.sqlite3` przechowuje próbki oraz raporty dobowe z rozróżnieniem
+źródła. Metryki z końcówką `_sample` to surowe zapisy lub przedziały. Mogą
+nakładać się między telefonem a zegarkiem. Do dobowych zestawień kroków,
+dystansu i kalorii używaj raportów oznaczonych polem `day`. `source_ref`
+w szczegółach Mi Fitness pozwala grupować próbki według źródła bez użycia
+identyfikatora urządzenia. `origin` jest pakietem aplikacji zapisującej pomiar
+w Health Connect.
+
+Import zachowuje m.in. temperaturę skóry z zegarka, skład ciała, obciążenie
+treningowe, czasy aktywności, jakość oddychania podczas snu i dodatkowe pola
+treningów. `breath_quality` to wynik Xiaomi. Niezależny pomiar `respiratory_rate`
+z Health Connect ma jednostkę oddechów na minutę. `skin_temperature` z eksportu
+Xiaomi, `skin_temperature_delta` i `body_temperature` z Health Connect zapisujemy
+jako osobne metryki o różnych znaczeniach. Nowe typy z telefonu są zapisywane,
+gdy aplikacja otrzyma je z Health Connect i ma włączoną wysyłkę danego typu.
+Do analizy surowych pomiarów w Life Dashboard pozostaw **Every record**.
 
 
 ## Sprawdzanie powiązanych zmian Venoma w CI

@@ -10,6 +10,55 @@ const { default: SmartHomePage } = createRequire(import.meta.url)(
   "../../../web-next/optional-modules/venom-module-smart-life/page.tsx",
 );
 
+const { mergeActivityDays, summarizeActivity } = createRequire(import.meta.url)(
+  "../../../web-next/optional-modules/venom-module-smart-life/activity-data.ts",
+);
+
+test("summarizes archive days without counting gaps or averaging months equally", () => {
+  const timezone = "Europe/Warsaw";
+  const points = [
+    { day: "2026-10-01", value: 60, coverage_days: 3 },
+    { day: "2026-11-01", value: null, coverage_days: 0 },
+    { day: "2026-12-01", value: 80, coverage_days: 1 },
+  ];
+  assert.deepEqual(summarizeActivity({ source: "archive", metric: "heart_rate", points }, "all", timezone),
+    { sum: 260, average: 65, days: 4 });
+  assert.deepEqual(summarizeActivity({ source: "archive", metric: "steps", points }, "all", timezone),
+    { sum: 140, average: 35, days: 4 });
+  const recent = [
+    { day: null, value: 60, at: "2026-12-03T22:30:00Z" },
+    { day: null, value: 80, at: "2026-12-03T23:10:00Z" },
+    { day: null, value: 100, at: "2026-12-04T00:00:00Z" },
+  ];
+  assert.deepEqual(summarizeActivity({ source: "archive", metric: "heart_rate", points: recent }, "24h", timezone),
+    { sum: 150, average: 75, days: 2 });
+});
+
+test("summarizes live 7, 30 and 90 day ranges and keeps the 24h reading", () => {
+  const timezone = "Europe/Warsaw";
+  const points = [
+    { day: "2026-12-01", value: 10, coverage_days: 1 },
+    { day: "2026-12-02", value: null, coverage_days: 0 },
+    { day: "2026-12-03", value: 30, coverage_days: 1, partial: true },
+  ];
+  for (const period of ["7d", "30d", "90d"]) {
+    assert.deepEqual(summarizeActivity({ source: "health_connect", metric: "steps", points }, period, timezone),
+      { sum: 40, average: 20, days: 2 });
+    assert.deepEqual(summarizeActivity({ source: "health_connect", metric: "heart_rate", points }, period, timezone),
+      { sum: 40, average: 20, days: 2 });
+  }
+  assert.equal(summarizeActivity({ source: "health_connect", metric: "heart_rate", points }, "24h", timezone), null);
+});
+
+test("summarizes combined periods with one value per archive or live day", () => {
+  const point = (day, value) => ({ day, value, coverage_days: 1 });
+  const archive = { source: "archive", metric: "steps", points: [point("2026-12-03", 1500), point("2026-12-04", 15)] };
+  const live = { source: "health_connect", metric: "steps", points: [point("2026-12-04", 942)] };
+  const merged = mergeActivityDays([archive, live], live, "7d");
+  assert.deepEqual(summarizeActivity(merged, "7d", "Europe/Warsaw"), { sum: 2442, average: 1221, days: 2 });
+  assert.equal(mergeActivityDays([archive, live], live, "24h"), null);
+});
+
 function mockFetch(t, handler) {
   t.mock.method(globalThis, "fetch", (...args) => args[0].endsWith("/activity/capabilities")
     ? Promise.resolve(Response.json({ enabled: false }))
@@ -668,7 +717,7 @@ test("only requests personal activity after selecting the enabled tab and uses t
 
   fireEvent.change(screen.getByRole("combobox", { name: "Zakres aktywności" }), { target: { value: "30d" } });
   const steps = within(screen.getByRole("region", { name: "Kroki" }));
-  assert.ok(await steps.findByText("271"));
+  assert.ok(await steps.findByText("271 / 271"));
   assert.ok(steps.getByRole("img", { name: "Kroki" }));
   assert.ok(steps.getByText("Próbka Androida"));
   assert.equal(steps.queryByText("123"), null);
@@ -679,7 +728,7 @@ test("only requests personal activity after selecting the enabled tab and uses t
   assert.equal(Boolean(screen.queryByText(/Home Assistant nie odpowiada/)), false);
   assert.equal(requests[0].signal.aborted, true);
   await act(async () => first.resolve(activityResponse("7d", 999)));
-  assert.equal(steps.queryByText("999"), null);
+  assert.equal(steps.queryByText("999 / 999"), null);
 
   fireEvent.click(screen.getByRole("button", { name: "Odśwież" }));
   await waitFor(() => assert.deepEqual(requests.map(request => request.period), ["7d", "30d", "30d"]));
@@ -695,15 +744,13 @@ test("only requests personal activity after selecting the enabled tab and uses t
   assert.ok(screen.getByText("Skąd są dane?"));
   assert.ok(workouts.getByText(/1,4 km · 73 kcal/));
 
-  const extrasLabel = screen.getByText("Dodatkowe pomiary");
-  assert.equal(extrasLabel.closest("details").open, false);
-  fireEvent.click(extrasLabel);
-  assert.ok(await screen.findByRole("region", { name: "Stres" }));
+  const stress = within(await screen.findByRole("region", { name: "Stres" }));
+  assert.ok(stress.getByText("271 / 271"));
+  assert.equal(screen.queryByText("Dodatkowe pomiary"), null);
   fireEvent.change(screen.getByRole("combobox", { name: "Zakres aktywności" }), { target: { value: "24h" } });
   await waitFor(() => assert.equal(requests.at(-1).period, "24h"));
-  const remountedExtras = (await screen.findByText("Dodatkowe pomiary")).closest("details");
-  assert.notEqual(remountedExtras, extrasLabel.closest("details"));
-  assert.equal(remountedExtras.open, true);
+  assert.ok(await steps.findByText("271"));
+  assert.equal(steps.queryByText("271 / 271"), null);
   assert.equal(Boolean(screen.queryByRole("region", { name: "Dystans" })), false);
 });
 
@@ -726,9 +773,9 @@ test("refreshes visible activity when the browser returns to the panel", async (
   render(createElement(SmartHomePage));
   fireEvent.click(await screen.findByRole("tab", { name: "Aktywność użytkownika" }));
   const steps = within(await screen.findByRole("region", { name: "Kroki" }));
-  assert.ok(await steps.findByText("301"));
+  assert.ok(await steps.findByText("301 / 301"));
   fireEvent(document, new Event("visibilitychange"));
-  assert.ok(await steps.findByText("302"));
+  assert.ok(await steps.findByText("302 / 302"));
 });
 
 test("applies the activity source to values, tables and workouts without another request", async (t) => {
@@ -762,7 +809,7 @@ test("applies the activity source to values, tables and workouts without another
   assert.ok(screen.getByText("Spacer z archiwum"));
 
   fireEvent.change(filter, { target: { value: "live" } });
-  assert.ok(steps.getByText("351"));
+  assert.ok(steps.getByText("351 / 351"));
   assert.equal(steps.queryByText("Próbka Androida"), null);
   fireEvent.click(steps.getByText("Pokaż dane"));
   const table = within(await steps.findByRole("table"));
@@ -802,7 +849,7 @@ test("keeps the chart on equal responses and transient errors and clears data af
   render(createElement(SmartHomePage));
   fireEvent.click(await screen.findByRole("tab", { name: "Aktywność użytkownika" }));
   const steps = within(await screen.findByRole("region", { name: "Kroki" }));
-  assert.ok(steps.getByText("301"));
+  assert.ok(steps.getByText("301 / 301"));
   assert.ok(screen.getByText("Ostatni pomiar w bazie"));
   assert.ok(screen.getByText("Ostatnia synchronizacja z telefonu"));
   assert.ok(screen.getByText("Ostatni odczyt panelu"));

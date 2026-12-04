@@ -9,7 +9,7 @@ import { useTheme } from "@/lib/theme";
 import { ActivityChart, SleepTimeline } from "./activity-charts";
 import {
   activityCopy, activityPeriods, activitySourceColors, activitySourceFilters, activitySourceLabel,
-  extraMetrics, formatValue, mainMetrics, type ActivityCopy, type ActivityData, type ActivityMetric,
+  activityMetrics, defaultMetrics, formatValue, mergeActivityDays, summarizeActivity, type ActivityCopy, type ActivityData, type ActivityMetric,
   type ActivityPeriod, type ActivitySeries, type ActivitySource, type ActivitySourceFilter, type SleepSession,
 } from "./activity-data";
 import { api } from "./devices";
@@ -43,9 +43,9 @@ function SleepSessions({ sessions, copy, language, timezone }: {
 
   return (
     <div className="space-y-3">
-      {sessions.length > 1 && <label className="grid gap-1 text-sm text-theme-secondary">
+      {sessions.length > 1 && <label className="grid min-w-0 grid-cols-1 gap-1 text-sm text-theme-secondary">
         {copy.sleepNight}
-        <select className={selectClass + " max-w-full"} value={key(session)} onChange={event => setPicked(event.target.value)}>
+        <select className={selectClass + " w-full min-w-0"} value={key(session)} onChange={event => setPicked(event.target.value)}>
           {sessions.map(item => <option key={key(item)} value={key(item)}>
             {date.format(new Date(item.end))} · {activitySourceLabel(item, copy)}
           </option>)}
@@ -127,6 +127,8 @@ function MetricCard({ metric, series, sessions, period, timezone, copy, language
     .sort((a, b) => Date.parse(b.latest.at) - Date.parse(a.latest.at) ||
       headlineSourceOrder[a.source] - headlineSourceOrder[b.source]);
   const leading = readings[0];
+  const combined = leading ? mergeActivityDays(series, leading, period) : null;
+  const summary = leading ? summarizeActivity(combined ?? leading, period, timezone) : null;
   const pointLabel = period === "all" ? copy.perMonth : period !== "24h" ? copy.perDay :
     metric === "steps" ? copy.perHour : copy.raw;
   const hasChart = series.some(item => item.points.some(point => point.value != null));
@@ -141,11 +143,19 @@ function MetricCard({ metric, series, sessions, period, timezone, copy, language
           {leading && leading.latest?.value != null ? (
             <>
               <p className="text-2xl font-semibold tabular-nums tracking-tight text-theme-primary">
-                {formatValue(leading.latest.value, leading.unit, language)}
+                {summary
+                  ? `${formatValue(summary.sum, leading.unit, language, 0)} / ${formatValue(summary.average, leading.unit, language, 0)}`
+                  : formatValue(leading.latest.value, leading.unit, language)}
               </p>
               <p className="text-xs text-theme-secondary">
-                {activitySourceLabel(leading, copy)} · <time dateTime={leading.latest.at}>{date.format(new Date(leading.latest.at))}</time>
-                {leading.latest.partial && <span> · {copy.partial}</span>}
+                {combined ? copy.combinedSources : activitySourceLabel(leading, copy)} · {summary ? (
+                  <>{copy.periodTotal} / {copy.periodAverage} · {copy.coverage}{" "}
+                    {new Intl.NumberFormat(language).format(summary.days)}
+                    {leading.source !== "archive" && leading.latest.partial && <span> · {copy.partial}</span>}</>
+                ) : (
+                  <><time dateTime={leading.latest.at}>{date.format(new Date(leading.latest.at))}</time>
+                    {leading.latest.partial && <span> · {copy.partial}</span>}</>
+                )}
               </p>
             </>
           ) : !loading && <p className="text-xs text-theme-secondary">{copy.noValue}</p>}
@@ -196,7 +206,6 @@ export function ActivityView({ language, period, setPeriod, source, setSource, r
   const copy = activityCopy(language);
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<QueryResult>();
-  const [extrasOpen, setExtrasOpen] = useState(false);
   const current = result?.period === period ? result : undefined;
   const snapshot = current?.snapshot;
   const data = snapshot?.data;
@@ -278,9 +287,9 @@ export function ActivityView({ language, period, setPeriod, source, setSource, r
   const readTime = new Intl.DateTimeFormat(language, {
     timeZone: timezone, dateStyle: "short", timeStyle: "medium",
   });
-  const availableExtras = extraMetrics.filter(metric => seriesByMetric.has(metric));
-  const visibleMetrics = mainMetrics.filter(metric =>
-    period !== "24h" || (metric !== "distance" && metric !== "active_calories") || seriesByMetric.has(metric));
+  const visibleMetrics = activityMetrics.filter(metric =>
+    seriesByMetric.has(metric) || defaultMetrics.some(defaultMetric => defaultMetric === metric &&
+      (period !== "24h" || (metric !== "distance" && metric !== "active_calories"))));
   const lastMeasurement = data?.last_measurement_at;
   const lastSync = data?.last_synced_at;
   const hasData = seriesByMetric.size > 0 || sessions.length > 0 || workouts.length > 0;
@@ -373,11 +382,6 @@ export function ActivityView({ language, period, setPeriod, source, setSource, r
           })}
         </ul>
       </section>}
-      {availableExtras.length > 0 && <details className="glass-panel space-y-3 rounded-2xl p-4 sm:p-5"
-        open={extrasOpen} onToggle={event => setExtrasOpen(event.currentTarget.open)}>
-        <summary className="w-fit cursor-pointer py-1 font-semibold text-theme-primary">{copy.extraDetails}</summary>
-        {extrasOpen && <div className="grid gap-3 lg:grid-cols-2">{availableExtras.map(card)}</div>}
-      </details>}
     </div>
   );
 }
