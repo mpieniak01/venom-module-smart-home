@@ -4,7 +4,9 @@ Moduł udostępnia panel `/smart-home` i pobiera bieżące stany przez lokalne A
 
 ## Codzienna obsługa
 
-W obecnej instalacji Home Assistant działa jako kontener `home-assistant` w Docker Desktop na Windowsie. Venom łączy się z jego lokalnym API. Home Assistant prowadzi integrację Xiaomi i zapisuje historię urządzeń. Jeśli zatrzymasz Docker Desktop na czas grania, Smart Home w Venomie pokaże utratę połączenia. Po wznowieniu uruchom kontener `home-assistant` i wybierz **Odśwież** w Venomie.
+W obecnej instalacji Home Assistant działa jako kontener `home-assistant` w Docker Desktop na Windowsie. Venom łączy się z jego lokalnym API. Home Assistant prowadzi integrację Xiaomi i zapisuje historię urządzeń. Przy starcie backendu z załadowanym i skonfigurowanym modułem oraz włączoną flagą `NEXT_PUBLIC_FEATURE_SMART_HOME` Venom sprawdza połączenie z Home Assistantem. Gdy API jest niedostępne, moduł uruchamia w tle istniejący kontener `home-assistant`. W Windows i WSL może też uruchomić Docker Desktop. Jeśli moduł jest wyłączony, ten etap jest pomijany. Błąd startu Dockera pozostawia Venom dostępny, a panel pokazuje stan połączenia.
+
+Home Assistant może działać i zapisywać historię po zamknięciu Venoma. Po ręcznym zatrzymaniu Dockera w trakcie pracy Venoma można przywrócić połączenie, uruchamiając kontener i wybierając **Odśwież**.
 
 | Komunikat w Smart Home | Co sprawdzić |
 | --- | --- |

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import math
+import os
 import re
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -18,6 +20,7 @@ from venom_core.api.transport_access import is_localhost_request, require_operat
 from venom_core.core.module_data_policy import ensure_module_mutation_allowed
 
 from .ha_socket import HomeAssistantSocketError, daily_energy, state_changes
+from .ha_startup import start_home_assistant
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 CONFIG_DIR = Path.home() / ".config" / "venom"
@@ -319,9 +322,38 @@ def smart_home_request(request: Request) -> None:
             raise HTTPException(403, detail="mutation_disabled") from exc
 
 
+async def start_configured_home_assistant() -> None:
+    try:
+        ensure_module_mutation_allowed(
+            module_id="smart_home", operation_name="start_home_assistant"
+        )
+        _, token = load_config()
+    except (PermissionError, HTTPException):
+        return
+    async with home_assistant_client(token) as client:
+        await start_home_assistant(client)
+
+
+@asynccontextmanager
+async def smart_home_lifespan(_app: object) -> AsyncIterator[None]:
+    flag = os.getenv("NEXT_PUBLIC_FEATURE_SMART_HOME", "").strip().lower()
+    if flag not in {"1", "true", "yes", "on"}:
+        yield
+        return
+
+    startup = asyncio.create_task(start_configured_home_assistant())
+    try:
+        yield
+    finally:
+        startup.cancel()
+        with suppress(asyncio.CancelledError):
+            await startup
+
+
 router = APIRouter(
     prefix="/api/v1/smart-home",
     tags=["smart-home"],
+    lifespan=smart_home_lifespan,
     dependencies=[Depends(smart_home_request)],
 )
 
