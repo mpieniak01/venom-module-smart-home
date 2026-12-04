@@ -9,6 +9,12 @@ const { default: SmartHomePage } = createRequire(import.meta.url)(
   "../../../web-next/optional-modules/venom-module-smart-home/page.tsx",
 );
 
+function mockFetch(t, handler) {
+  t.mock.method(globalThis, "fetch", (...args) => args[0].endsWith("/activity/capabilities")
+    ? Promise.resolve(Response.json({ enabled: false }))
+    : handler(...args));
+}
+
 test("shows Home Assistant availability and refreshes controls after recovery", async (t) => {
   const descriptor = Object.getOwnPropertyDescriptor(document, "visibilityState");
   t.after(() => {
@@ -19,7 +25,7 @@ test("shows Home Assistant availability and refreshes controls after recovery", 
 
   let connected = true;
   let state = "on";
-  t.mock.method(globalThis, "fetch", async () => connected
+  mockFetch(t, async () => connected
     ? Response.json([{ entity_id: "light.lampka", name: "Lampka", power_control: true, state }])
     : Response.json({ detail: "home_assistant_unreachable" }, { status: 502 })
   );
@@ -53,7 +59,7 @@ test("refreshes the selected history and ignores a late response from another de
   const historyRequests = [];
   const entry = (state) => Response.json([{ kind: "state", points: [{ at: "2026-12-03T08:30:00Z", state }] }]);
   const oldResponse = Promise.withResolvers();
-  t.mock.method(globalThis, "fetch", async (path, options) => {
+  mockFetch(t, async (path, options) => {
     const url = new URL(path, "http://localhost");
     if (url.pathname.endsWith("/devices")) return Response.json(devices);
     historyRequests.push({ device: url.searchParams.get("device_id"), signal: options.signal });
@@ -84,7 +90,7 @@ test("shows chart cards for recorded PM2.5 and light activity", async (t) => {
   const lamp = { entity_id: "light.lampka", name: "Lampka", state: "on", power_control: true };
   const purifier = { entity_id: "fan.kuchnia", name: "Oczyszczacz", state: "on" };
   const otherLight = { ...lamp, entity_id: "light.other", name: "Drugie światło" };
-  t.mock.method(globalThis, "fetch", async (path) => {
+  mockFetch(t, async (path) => {
     const url = new URL(path, "http://localhost");
     if (url.pathname.endsWith("/devices")) return Response.json([purifier, lamp, otherLight]);
     const entity = url.searchParams.get("device_id");
@@ -126,7 +132,7 @@ test("shows verified brightness and submits the latest slider value automaticall
     light: { ...lamp.light, brightness: 255, brightness_pct: 100, member_brightness: { "light.lampka": 254 } },
   };
   const commands = [];
-  t.mock.method(globalThis, "fetch", async (path, options) => {
+  mockFetch(t, async (path, options) => {
     if (path.endsWith("/devices")) return Response.json([lamp, group]);
     const request = JSON.parse(options.body);
     commands.push(request);
@@ -157,7 +163,7 @@ test("keeps slider input live while a command is pending and sends the latest se
   const sent = [];
   const delayed = Promise.withResolvers();
   const response = value => Response.json({ confirmed: true, device: { ...lamp, light: { ...lamp.light, brightness: value } } });
-  t.mock.method(globalThis, "fetch", async (path, request) => {
+  mockFetch(t, async (path, request) => {
     if (path.endsWith("/devices")) return Response.json([lamp]);
     const { value } = JSON.parse(request.body);
     sent.push(value);
@@ -192,7 +198,7 @@ test("opens one device's controls and adjusts relative to a horizontal drag from
       rgb_supported: false, rgb: null, kelvin: null, min_kelvin: null, max_kelvin: null },
   };
   const sent = [];
-  t.mock.method(globalThis, "fetch", async (path, request) => {
+  mockFetch(t, async (path, request) => {
     if (path.endsWith("/devices")) {
       return Response.json([lamp, { ...lamp, entity_id: "light.other", name: "Druga" }]);
     }
@@ -254,7 +260,7 @@ test("puts the outlet switch and available vacuum actions next to device names",
   let plug = { entity_id: "switch.outlet", name: "Gniazdko", power_control: true, state: "off" };
   let vacuum = { entity_id: "vacuum.test", name: "H40", power_control: false, state: "docked", vacuum_actions: ["start"] };
   const commands = [];
-  t.mock.method(globalThis, "fetch", async (path, request) => {
+  mockFetch(t, async (path, request) => {
     if (path.endsWith("/devices")) return Response.json([plug, vacuum]);
     commands.push([path.split("/").at(-1), JSON.parse(request.body)]);
     const device = path.endsWith("/power") ? (plug = { ...plug, state: "on" }) :
@@ -289,7 +295,7 @@ test("puts the outlet switch and available vacuum actions next to device names",
 test("opens live device details from the name and carries the device to history", async (t) => {
   t.after(cleanup);
   const paths = [];
-  t.mock.method(globalThis, "fetch", async path => {
+  mockFetch(t, async path => {
     paths.push(path);
     if (path.endsWith("/devices")) return Response.json([
       { entity_id: "light.test", name: "Lampa", state: "on", power_control: true },
@@ -332,7 +338,7 @@ test("refreshes silently and ignores stale device reads after a command", async 
   let staleSignal;
   let reads = 0;
   const writes = [];
-  t.mock.method(globalThis, "fetch", async (path, request) => {
+  mockFetch(t, async (path, request) => {
     if (path.endsWith("/devices")) {
       reads += 1;
       if (reads === 1) return Response.json([device]);
@@ -364,7 +370,7 @@ test("refreshes silently and ignores stale device reads after a command", async 
 test("lists scenes and sends activation using the configured scene ID", async (t) => {
   t.after(cleanup);
   const actions = [];
-  t.mock.method(globalThis, "fetch", async (path, request) => {
+  mockFetch(t, async (path, request) => {
     if (path.endsWith("/devices")) return Response.json([]);
     if (path.endsWith("/scenes")) return Response.json([{ id: "evening", name: "Wieczór", available: true }]);
     actions.push([path, request.method]);
@@ -380,7 +386,7 @@ test("lists scenes and sends activation using the configured scene ID", async (t
 
 test("renders camera detections and does not print encoded event states as sensor values", async (t) => {
   t.after(cleanup);
-  t.mock.method(globalThis, "fetch", async path => path.endsWith("/devices") ? Response.json([
+  mockFetch(t, async path => path.endsWith("/devices") ? Response.json([
     { entity_id: "switch.camera", name: "Monitoring", state: "on", power_control: true, device_type: "camera" },
   ]) : Response.json([{ kind: "event", label: "Wykrycie ruchu", points: [
     { at: "2026-12-03T08:30:00Z", state: "detected" },
@@ -400,7 +406,7 @@ test("TV sends only its supported controls and shows Home Assistant acceptance",
   const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
   const commands = [];
   const firstVolume = Promise.withResolvers();
-  t.mock.method(globalThis, "fetch", async (path, options) => {
+  mockFetch(t, async (path, options) => {
     if (path.endsWith("/devices")) return Response.json([tv]);
     assert.match(path, /media_player\.philips\/television$/);
     const command = JSON.parse(options.body);
@@ -453,7 +459,7 @@ test("shows TV power while playing and disables directions Home Assistant does n
     television: { power, volume_step: true, muted: null, apps: [], music: false },
   };
   const sent = [];
-  t.mock.method(globalThis, "fetch", async (path, request) => {
+  mockFetch(t, async (path, request) => {
     if (path.endsWith("/devices")) return Response.json([tv]);
     sent.push([path, JSON.parse(request.body)]);
     return Response.json({
@@ -482,7 +488,7 @@ test("groups Ambilight in the TV card and sends its commands to the light", asyn
     television: { ambilight: light.entity_id, volume_step: true, muted: null, apps: [], music: false },
   };
   const sent = [];
-  t.mock.method(globalThis, "fetch", async (path, request) => {
+  mockFetch(t, async (path, request) => {
     if (path.endsWith("/devices")) return Response.json([tv, light]);
     sent.push([path, JSON.parse(request.body)]);
     return Response.json({ device: { ...light, state: "on" }, confirmed: true });
@@ -505,7 +511,7 @@ test("TV remote keeps direction keys ordered and handles Enter only within the p
   const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
   const requests = [];
   const first = Promise.withResolvers();
-  t.mock.method(globalThis, "fetch", async (path, options) => {
+  mockFetch(t, async (path, options) => {
     if (path.endsWith("/devices")) return Response.json([tv]);
     requests.push(JSON.parse(options.body));
     if (requests.length === 1) await first.promise;
@@ -536,7 +542,7 @@ test("a rejected app launch keeps the choice, focus and other TV controls availa
   t.after(cleanup);
   const television = { volume_step: true, muted: false, apps: ["Netflix", "Disney+", "YouTube"], music: true, remote: true };
   const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
-  t.mock.method(globalThis, "fetch", async (path) => path.endsWith("/devices")
+  mockFetch(t, async (path) => path.endsWith("/devices")
     ? Response.json([tv])
     : Response.json({ detail: "television_app_launch_failed" }, { status: 502 }));
 
@@ -559,7 +565,7 @@ test("one-off YouTube links use a separate action and leave the music shortcut i
   const television = { volume_step: false, muted: null, apps: [], music: true, youtube_link: true };
   const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
   const commands = [];
-  t.mock.method(globalThis, "fetch", async (path, request) => {
+  mockFetch(t, async (path, request) => {
     if (path.endsWith("/devices")) return Response.json([tv]);
     commands.push(JSON.parse(request.body));
     return Response.json({ device: tv, accepted: true, confirmed: false });
@@ -586,7 +592,7 @@ test("a new TV app launch clears old feedback and locks the remote until the lau
   const tv = { entity_id: "media_player.philips", name: "Philips", state: "on", power_control: false, television };
   const appLaunch = Promise.withResolvers();
   const commands = [];
-  t.mock.method(globalThis, "fetch", async (path, request) => {
+  mockFetch(t, async (path, request) => {
     if (path.endsWith("/devices")) return Response.json([tv]);
     const command = JSON.parse(request.body);
     commands.push(command);
@@ -608,4 +614,84 @@ test("a new TV app launch clears old feedback and locks the remote until the lau
   appLaunch.resolve();
   await screen.findByText("Home Assistant przyjął polecenie.");
   assert.equal(ok.disabled, false);
+});
+
+function activityResponse(period, value) {
+  const at = "2026-12-03T08:30:00Z";
+  const point = { at, day: "2026-12-03", value, count: 1, partial: true };
+  return Response.json({
+    period,
+    timezone: "Europe/Warsaw",
+    last_measurement_at: at,
+    sleep_sessions: [],
+    workouts: [],
+    series: [
+      { metric: "steps", source: "android", unit: "steps", points: [{ ...point, value: 123 }], latest: { ...point, value: 123 } },
+      { metric: "steps", source: "mi_fitness", unit: "steps", points: [point], latest: point },
+    ],
+  });
+}
+
+test("only requests personal activity after selecting the enabled tab and uses the selected period", async (t) => {
+  t.after(cleanup);
+  const requests = [];
+  const first = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    const url = new URL(path, "http://localhost");
+    if (url.pathname.endsWith("/devices")) {
+      return Response.json({ detail: "home_assistant_unreachable" }, { status: 502 });
+    }
+    assert.equal(options.cache, "no-store");
+    if (url.pathname.endsWith("/activity/capabilities")) return Response.json({ enabled: true });
+    const period = url.searchParams.get("period");
+    requests.push({ period, signal: options.signal });
+    return requests.length === 1 ? first.promise : activityResponse(period, 271);
+  });
+
+  render(createElement(SmartHomePage));
+  const activityTab = await screen.findByRole("tab", { name: "Aktywność użytkownika" });
+  assert.equal(requests.length, 0);
+  fireEvent.keyDown(screen.getByRole("tab", { name: "Urządzenia" }), { key: "End" });
+  assert.equal(document.activeElement, activityTab);
+  assert.equal(activityTab.getAttribute("aria-selected"), "true");
+  await waitFor(() => assert.equal(requests.length, 1));
+  assert.equal(requests[0].period, "7d");
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Zakres aktywności" }), { target: { value: "30d" } });
+  const steps = within(screen.getByRole("region", { name: "Kroki" }));
+  assert.ok(await steps.findByText("271"));
+  assert.ok(steps.getByRole("img", { name: "Kroki" }));
+  assert.ok(steps.getByText("Android"));
+  assert.equal(steps.queryByText("123"), null);
+  assert.ok(steps.getByText(/Niepełny okres/));
+  fireEvent.click(steps.getByText("Pokaż dane"));
+  await waitFor(() => assert.ok(steps.getByRole("table")));
+  assert.ok(steps.getByText("123"));
+  assert.equal(screen.queryByText(/Home Assistant nie odpowiada/), null);
+  assert.equal(requests[0].signal.aborted, true);
+  await act(async () => first.resolve(activityResponse("7d", 999)));
+  assert.equal(steps.queryByText("999"), null);
+
+  fireEvent.click(screen.getByRole("button", { name: "Odśwież" }));
+  await waitFor(() => assert.deepEqual(requests.map(request => request.period), ["7d", "30d", "30d"]));
+});
+
+test("keeps activity hidden when the personal endpoint is disabled", async (t) => {
+  t.after(cleanup);
+  let checked = false;
+  t.mock.method(globalThis, "fetch", async path => {
+    if (path.endsWith("/activity/capabilities")) {
+      checked = true;
+      return Response.json({ enabled: false });
+    }
+    assert.ok(path.endsWith("/devices") || path.endsWith("/scenes"));
+    return Response.json([]);
+  });
+  render(createElement(SmartHomePage));
+  await screen.findByText("Home Assistant · online");
+  assert.equal(checked, true);
+  fireEvent.keyDown(screen.getByRole("tab", { name: "Urządzenia" }), { key: "End" });
+  assert.equal(screen.queryByRole("tab", { name: "Aktywność użytkownika" }), null);
+  assert.equal(document.activeElement.getAttribute("id"), "smart-home-tab-scenes");
+  await screen.findByText("Brak skonfigurowanych scen.");
 });

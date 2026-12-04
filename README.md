@@ -173,3 +173,35 @@ philips_titan_youtube_music:
 API Venoma używa prefiksu `/api/v1/smart-home`. Smart Home działa z komputera w profilu `secure` oraz dla operatorów na skonfigurowanym wejściu `trusted_lan`. Na telefonie podłączonym do tej samej zaufanej sieci Wi-Fi otwórz adres LAN panelu z końcówką `/smart-home`. Token Home Assistanta pozostaje w backendzie, a polecenia z LAN muszą pochodzić z tego samego originu, z którego otwarto panel.
 
 Instrukcję konfiguracji portu, dozwolonych adresów i zapory znajdziesz w [przewodniku LAN Venoma](https://github.com/mpieniak01/Venom/blob/main/docs/PL/HTTP_LAN_ACCESS.md).
+
+
+## Aktywność użytkownika
+
+Zakładka pokazuje kroki, sen, tętno i SpO₂ z lokalnych importów. Dystans, kalorie,
+stres i treningi pojawiają się w szczegółach, gdy zawiera je archiwum. Archiwum
+Mi Fitness, Mi Fitness w Health Connect i licznik Androida mają osobne serie.
+Dzień z końca eksportu albo z bieżącej próbki może obejmować tylko część doby.
+
+Aby włączyć zakładkę, ustaw `VENOM_SMART_HOME_ACTIVITY_ENABLED=1` w środowisku
+backendu. Wracaj do niej przez lokalne wejście Venoma w profilu `secure`.
+Wejście `trusted_lan`, w tym jego adres loopback, zachowuje dostęp do urządzeń
+Smart Home, a zakładkę osobistą pokazuje tylko prywatne wejście. Strefę osi
+czasowej można ustawić przez `VENOM_SMART_HOME_ACTIVITY_TIMEZONE`.
+Domyślną wartością jest `Europe/Warsaw`.
+
+Z katalogu głównego Venoma uruchom najpierw podgląd importu.
+
+```bash
+PYTHONPATH=modules/venom-module-smart-home .venv/bin/python -m venom_module_smart_home.activity_import archive /ścieżka/do/MiFitness --dry-run
+PYTHONPATH=modules/venom-module-smart-home .venv/bin/python -m venom_module_smart_home.activity_import health-connect /ścieżka/do/próbki.json --dry-run
+```
+
+Po sprawdzeniu liczby poprawnych wierszy powtórz wybrane polecenie bez
+`--dry-run`. Użyj tego samego profilu i przestrzeni `STORAGE_PREFIX` co backend.
+Moduł zapisuje dane w `data/modules/<scope>/smart_home/activity.sqlite3`.
+Ponowny import tego samego wejścia zachowuje liczbę rekordów. Źródłowe pliki
+można trzymać poza katalogiem repozytorium.
+
+Pierwsze wydanie obsługuje lokalny plik Health Connect z czterema typami danych.
+Moduł pobiera wykresy po wejściu w zakładkę i korzysta z osobnej bazy,
+więc panel historii aktywności działa również podczas przerwy w Home Assistant.

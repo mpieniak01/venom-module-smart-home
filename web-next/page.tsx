@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useLanguage } from "@/lib/i18n";
 
+import { activityCopy, type ActivityPeriod } from "./activity-data";
+import { ActivityView } from "./activity-view";
 import { readConnectionIssue, type ConnectionIssue } from "./connection";
 
 import { LightDetails, PurifierDetails, VacuumActions, VacuumMode } from "./device-details";
@@ -18,7 +20,8 @@ import { Scenes } from "./scenes";
 import { TelevisionDetails } from "./television";
 import { TelevisionRemote } from "./television-remote";
 
-const tabs = ["devices", "history", "scenes"] as const;
+const baseTabs = ["devices", "history", "scenes"] as const;
+type Tab = (typeof baseTabs)[number] | "activity";
 
 const messages = {
   pl: {
@@ -81,12 +84,18 @@ export default function SmartHomePage() {
   const { language } = useLanguage();
   const copy = messages[language as keyof typeof messages] ?? messages.en;
   const details = detailsCopy[language as keyof typeof detailsCopy] ?? detailsCopy.en;
-  const [tab, setTab] = useState<(typeof tabs)[number]>("devices");
+  const activity = activityCopy(language);
+  const [tab, setTab] = useState<Tab>("devices");
+  const [activityEnabled, setActivityEnabled] = useState(false);
+  const [activityPeriod, setActivityPeriod] = useState<ActivityPeriod>("7d");
+  const [activityRevision, setActivityRevision] = useState(0);
+  const tabs: readonly Tab[] = activityEnabled ? [...baseTabs, "activity"] : baseTabs;
   const [historyDevice, setHistoryDevice] = useState("");
   const [expandedDevice, setExpandedDevice] = useState<string>();
   const [period, setPeriod] = useState<Period>("24h");
   const [historyRevision, setHistoryRevision] = useState(0);
-  const tabsRef = useRef<Array<HTMLButtonElement | null>>([]);
+  const tabListRef = useRef<HTMLDivElement>(null);
+  const tabsRef = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
   const [devices, setDevices] = useState<Device[]>();
   const [refreshing, setRefreshing] = useState(false);
   const [issue, setIssue] = useState<ConnectionIssue>();
@@ -95,6 +104,42 @@ export default function SmartHomePage() {
   const refreshRequest = useRef<AbortController | null>(null);
   const submitting = useRef(false);
   const queuedRefresh = useRef(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(api + "/activity/capabilities", { cache: "no-store", signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) return;
+        const capability = await response.json() as { enabled?: boolean } | null;
+        if (!controller.signal.aborted) setActivityEnabled(capability?.enabled === true);
+      }).catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const list = tabListRef.current;
+    const button = tabsRef.current[tab];
+    if (!button || !list) return;
+
+    const revealTab = () => {
+      const left = button.offsetLeft;
+      const right = left + button.offsetWidth;
+      if (left < list.scrollLeft) list.scrollLeft = left;
+      else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth;
+    };
+
+    revealTab();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(revealTab);
+    observer.observe(list);
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [tab]);
+
+  function selectTab(next: Tab, focus = false) {
+    setTab(next);
+    if (focus) tabsRef.current[next]?.focus({ preventScroll: true });
+  }
 
   const refresh = useCallback(async function refresh(manual = false, live = false) {
     if (submitting.current || refreshRequest.current) {
@@ -308,39 +353,55 @@ export default function SmartHomePage() {
       <header className="flex items-center justify-between gap-2 sm:gap-4">
         <h1 id="smart-home-heading" className="text-2xl font-semibold text-theme-primary sm:text-3xl">Smart Home</h1>
         <Button type="button" variant="outline" aria-label={copy.refresh} className="h-11" onClick={() => {
+          if (tab === "activity") {
+            setActivityRevision(revision => revision + 1);
+            return;
+          }
           if (tab === "history") setHistoryRevision(revision => revision + 1);
           void refresh(true);
         }}
-          disabled={refreshing || Boolean(pending)}>
-          <RefreshCw className={refreshing ? "size-4 animate-spin" : "size-4"} aria-hidden />
+          disabled={tab !== "activity" && (refreshing || Boolean(pending))}>
+          <RefreshCw className={tab !== "activity" && refreshing ? "size-4 animate-spin" : "size-4"} aria-hidden />
           <span className="hidden lg:block">{copy.refresh}</span>
         </Button>
       </header>
-      <div data-smart-home-status role="status" className="space-y-2 text-sm text-theme-secondary">
+      {tab !== "activity" && <div data-smart-home-status role="status" className="space-y-2 text-sm text-theme-secondary">
         <p className="flex items-start gap-2">
           {issue ? <WifiOff className="mt-0.5 size-4 shrink-0" aria-hidden /> :
             devices ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-500" aria-hidden /> : null}
           {issue ? copy.issues[issue] : devices ? copy.online : copy.loading}
         </p>
         {!issue && feedback && <p>{copy[feedback]}</p>}
-      </div>
-      <div role="tablist" aria-label="Smart Home" className="flex gap-2 border-b border-theme pb-2">
+      </div>}
+      <div ref={tabListRef} role="tablist" aria-label="Smart Home"
+        className="relative flex min-w-0 gap-1 overflow-x-auto border-b border-theme p-1 pb-2 sm:gap-2">
         {tabs.map((item, index) => (
           <Button key={item} type="button" role="tab" id={"smart-home-tab-" + item}
             aria-selected={tab === item} aria-controls={"smart-home-panel-" + item}
             tabIndex={tab === item ? 0 : -1} variant={tab === item ? "secondary" : "ghost"}
-            ref={element => { tabsRef.current[index] = element; }} onClick={() => setTab(item)}
+            aria-label={item === "activity" ? activity.tab : undefined}
+            className="h-11 shrink-0 px-2 sm:px-4"
+            ref={element => { tabsRef.current[item] = element; }} onClick={() => selectTab(item)}
             onKeyDown={event => {
               const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 :
                 event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length :
                 event.key === "ArrowRight" ? (index + 1) % tabs.length : undefined;
               if (next === undefined) return;
               event.preventDefault();
-              setTab(tabs[next]);
-              tabsRef.current[next]?.focus();
-            }}>{item === "scenes" ? details.scenes.tab : details[item]}</Button>
+              selectTab(tabs[next], true);
+            }}>{item === "activity" ? (
+              <>
+                <span aria-hidden="true" className="sm:hidden">{activity.shortTab}</span>
+                <span aria-hidden="true" className="hidden sm:inline">{activity.tab}</span>
+              </>
+            ) : item === "scenes" ? details.scenes.tab : details[item]}</Button>
         ))}
       </div>
+      {activityEnabled && <section role="tabpanel" id="smart-home-panel-activity"
+        aria-labelledby="smart-home-tab-activity" hidden={tab !== "activity"}>
+        {tab === "activity" && <ActivityView language={language} period={activityPeriod}
+          setPeriod={setActivityPeriod} revision={activityRevision} />}
+      </section>}
       <section role="tabpanel" id="smart-home-panel-history" aria-labelledby="smart-home-tab-history"
         hidden={tab !== "history"}>
         {tab === "history" && <History devices={devices} deviceId={historyDevice}
@@ -387,8 +448,7 @@ export default function SmartHomePage() {
                       icon={<Icon className={!issue && powerOn ? "h-5 w-5 shrink-0 text-amber-400" : "h-5 w-5 shrink-0 text-theme-muted"} aria-hidden />}
                       onHistory={() => {
                         setHistoryDevice(device.entity_id);
-                        setTab("history");
-                        window.setTimeout(() => tabsRef.current[1]?.focus(), 0);
+                        selectTab("history", true);
                       }} />
                     <div data-smart-home-device-actions className="flex items-center gap-2">
                       {showPower && (

@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from venom_core.api import transport_access
+
+from venom_module_smart_home.api import activity, smart_home
+
+PREFIX = "/api/v1/smart-home/activity"
+LOCAL_URL = "http://localhost:3300"
+
+
+@pytest.fixture
+def client():
+    app = FastAPI()
+    app.add_middleware(transport_access.TransportAccessMiddleware)
+    app.include_router(smart_home.router)
+    return TestClient(app, base_url=LOCAL_URL, client=("127.0.0.1", 1))
+
+
+def test_activity_is_opt_in(client, monkeypatch):
+    monkeypatch.delenv("VENOM_SMART_HOME_ACTIVITY_ENABLED", raising=False)
+    response = client.get(f"{PREFIX}/capabilities")
+    assert response.json() == {"enabled": False}
+    assert response.headers["Cache-Control"] == "no-store"
+    denied = client.get(f"{PREFIX}/series")
+    assert denied.status_code == 403
+    assert denied.headers["Cache-Control"] == "no-store"
+
+
+def test_activity_reads_a_local_empty_store_without_home_assistant(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_ENABLED", "true")
+    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_TIMEZONE", "Europe/Warsaw")
+    path = tmp_path / "activity.sqlite3"
+    monkeypatch.setattr(activity, "resolve_module_state_path", lambda **_: path)
+
+    assert client.get(f"{PREFIX}/capabilities").json() == {"enabled": True}
+    response = client.get(f"{PREFIX}/series", params={"period": "30d"})
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    payload = response.json()
+    assert payload["period"] == "30d"
+    assert payload["timezone"] == "Europe/Warsaw"
+    assert payload["series"] == []
+    assert payload["last_measurement_at"] is None
+    assert not path.exists()
+    assert client.get(f"{PREFIX}/series", params={"period": "unknown"}).status_code == 422
+
+
+@pytest.mark.parametrize("headers", [
+    {"Origin": "http://other.example"},
+    {"Origin": "http://localhost:9999"},
+    {"Sec-Fetch-Site": "cross-site"},
+])
+def test_cross_origin_browser_cannot_read_activity(client, monkeypatch, headers):
+    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_ENABLED", "true")
+    assert client.get(f"{PREFIX}/capabilities", headers=headers).json() == {"enabled": False}
+    assert client.get(f"{PREFIX}/series", headers=headers).status_code == 403
+
+
+def test_trusted_lan_entry_cannot_read_activity_even_via_loopback(client, monkeypatch):
+    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_ENABLED", "true")
+    monkeypatch.setattr(transport_access, "SETTINGS", SimpleNamespace(
+        VENOM_OPERATOR_ACCESS="trusted_lan",
+        VENOM_LAN_ORIGINS=LOCAL_URL,
+    ))
+    proxy_headers = {
+        "X-Venom-Proxy": "1",
+        "X-Venom-Client-Address": "127.0.0.1",
+        "X-Venom-Shared-Entry": "1",
+    }
+    assert client.get(f"{PREFIX}/capabilities", headers=proxy_headers).json() == {"enabled": False}
+    assert client.get(f"{PREFIX}/series", headers=proxy_headers).status_code == 403
+
+
+def test_read_errors_do_not_expose_storage_details(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_ENABLED", "1")
+    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_TIMEZONE", "Europe/Warsaw")
+    monkeypatch.setattr(activity, "resolve_module_state_path", lambda **_: tmp_path / "private.db")
+
+    def fail(*_args):
+        raise sqlite3.DatabaseError("private storage detail")
+
+    monkeypatch.setattr(activity, "activity_data", fail)
+    response = client.get(f"{PREFIX}/series")
+    assert response.status_code == 503
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"detail": "activity_data_unavailable"}

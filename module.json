@@ -9,7 +9,7 @@
     "data_policy": {
       "storage_mode": "core_prefixed",
       "mutation_guard": "core_environment_policy",
-      "state_files": []
+      "state_files": ["activity.sqlite3"]
     }
   },
   "frontend": {

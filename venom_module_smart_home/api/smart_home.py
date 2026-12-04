@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from venom_core.api.transport_access import is_localhost_request, require_operator_request
 from venom_core.core.module_data_policy import ensure_module_mutation_allowed
 
+from .activity import router as activity_router
 from .ha_socket import HomeAssistantSocketError, daily_energy, state_changes
 from .ha_startup import start_home_assistant
 
@@ -356,6 +357,7 @@ router = APIRouter(
     lifespan=smart_home_lifespan,
     dependencies=[Depends(smart_home_request)],
 )
+router.include_router(activity_router)
 
 
 def load_config() -> tuple[SmartHomeConfig, str]:
