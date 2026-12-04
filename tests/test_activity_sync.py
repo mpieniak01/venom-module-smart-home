@@ -22,7 +22,8 @@ def receiver(tmp_path, monkeypatch):
     file = tmp_path / "secret"
     file.write_text(TEST_SECRET + "\n", encoding="utf-8")
     monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_SYNC_SECRET_FILE", str(file))
-    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_TIMEZONE", "Europe/Warsaw")
+    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_TIMEZONE", "  ")
+    monkeypatch.delenv("VENOM_SMART_HOME_ACTIVITY_SYNC_GENERATION", raising=False)
     db = tmp_path / "activity.sqlite3"
     monkeypatch.setattr(activity_sync, "resolve_module_state_path", lambda **_: db)
     return TestClient(activity_sync.create_app(), base_url="https://testserver"), db
@@ -84,12 +85,12 @@ def test_persists_idempotent_daily_totals_and_keeps_source(receiver):
     assert activity_data(db, "24h", "Europe/Warsaw", now=at)["series"] == []
 
 
-def test_reorders_snapshots_by_time_and_sequence_without_losing_backfill(receiver):
+def test_reorders_snapshots_by_sequence_without_losing_backfill(receiver):
     client, db = receiver
     for at, sequence, days in [
         ("2026-01-03T11:00:00Z", 40, [{"date": "2026-01-03", "distance_meters": 500}]),
-        ("2026-01-03T11:00:00Z", 41, [{"date": "2026-01-03", "distance_meters": 900}]),
-        ("2026-01-03T11:00:00Z", 40, [{"date": "2026-01-03", "distance_meters": 300}]),
+        ("2026-01-03T10:59:00Z", 41, [{"date": "2026-01-03", "distance_meters": 900}]),
+        ("2026-01-03T12:00:00Z", 40, [{"date": "2026-01-03", "distance_meters": 300}]),
         (
             "2026-01-03T10:00:00Z",
             39,
@@ -98,15 +99,14 @@ def test_reorders_snapshots_by_time_and_sequence_without_losing_backfill(receive
                 {"date": "2026-01-02", "distance_meters": 0},
             ],
         ),
-        ("2026-01-04T08:00:00Z", 1, [{"date": "2026-01-03", "distance_meters": 1200}]),
-        ("2026-01-03T12:00:00Z", 42, [{"date": "2026-01-03", "distance_meters": 999}]),
+        ("2026-01-04T08:00:00Z", 1, [{"date": "2026-01-03", "distance_meters": 999}]),
     ]:
         assert _post(client, _envelope(at, sequence, *days)).status_code == 204
     result = activity_data(db, "7d", "Europe/Warsaw", now=datetime(2026, 1, 4, 12, tzinfo=UTC))
     points = result["series"][0]["points"]
     assert [(p["day"], p["value"], p["partial"]) for p in points] == [
         ("2026-01-02", 0, False),
-        ("2026-01-03", 1200, False),
+        ("2026-01-03", 900, True),
     ]
 
 
@@ -193,7 +193,8 @@ def test_receiver_requires_a_signing_secret(monkeypatch, tmp_path):
         activity_sync.create_app()
 
 
-def test_receives_life_dashboard_health_data_in_a_legacy_store(receiver):
+@pytest.mark.parametrize("version", [1, 2])
+def test_receives_life_dashboard_health_data_in_a_legacy_store(receiver, version):
     client, db = receiver
     assert (
         _post(
@@ -203,8 +204,15 @@ def test_receives_life_dashboard_health_data_in_a_legacy_store(receiver):
         == 204
     )
     with closing(sqlite3.connect(db)) as connection, connection:
-        connection.execute("DROP TABLE activity_health_deletions")
-        connection.execute("PRAGMA user_version=1")
+        if version == 1:
+            connection.execute("DROP TABLE activity_health_deletions")
+            connection.execute("PRAGMA user_version=1")
+        else:
+            connection.execute("ALTER TABLE activity_health_deletions DROP COLUMN generation")
+            connection.execute("PRAGMA user_version=2")
+        connection.execute(
+            "UPDATE activity_records SET details = json_remove(details, '$.generation')"
+        )
     assert activity_data(db, "all", "Europe/Warsaw")["series"][0]["latest"]["value"] == 1200
 
     payload = _envelope(
@@ -325,7 +333,7 @@ def test_receives_life_dashboard_health_data_in_a_legacy_store(receiver):
         105.3,
     )
     with closing(sqlite3.connect(db)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
         origin = connection.execute(
             "SELECT DISTINCT json_extract(details, '$.origin') FROM activity_records "
             "WHERE day IS NULL"
@@ -364,25 +372,55 @@ def test_deletions_handle_sample_groups_delayed_messages_and_restoration(receive
     }
     deletion = {
         "source": "health_connect",
-        "timestamp": "2026-01-03T11:00:00Z",
+        "timestamp": "2026-01-03T09:00:00Z",
         "sequence": 5,
         "deleted_records": [{"type": "heart_rate", "uuid": "pulse"}],
     }
     assert _post(client, first).status_code == 204
     assert _post(client, deletion).status_code == 204
+    delayed_deletion = {**deletion, "sequence": 3, "timestamp": "2026-01-03T11:00:00Z"}
+    assert _post(client, delayed_deletion).status_code == 204
     assert _post(client, first).status_code == 204
     removed = activity_data(db, "24h", "Europe/Warsaw", now=now)
     assert removed["series"] == []
-    assert removed["last_synced_at"] == "2026-01-03T11:00:00.000000+00:00"
+    assert removed["last_synced_at"] == "2026-01-03T09:00:00.000000+00:00"
     revived = {
         **first,
-        "timestamp": "2026-01-03T12:00:00Z",
+        "timestamp": "2026-01-03T08:30:00Z",
         "sequence": 6,
         "heart_rate": [{"time": "2026-01-03T08:00:00Z", "bpm": 72, "uuid": "pulse#1"}],
     }
     assert _post(client, revived).status_code == 204
-    assert _post(client, deletion).status_code == 204
+    assert _post(client, {**deletion, "timestamp": "2026-01-03T12:00:00Z"}).status_code == 204
     assert activity_data(db, "24h", "Europe/Warsaw", now=now)["series"][0]["latest"]["value"] == 72
+
+
+def test_new_install_can_sync_with_a_reset_counter(receiver, monkeypatch):
+    client, db = receiver
+    old = _envelope(
+        "2026-01-03T12:00:00Z", 80,
+        {"date": "2026-01-02", "steps": 800}, {"date": "2026-01-03", "steps": 800},
+    )
+    old["deleted_records"] = [{"type": "heart_rate", "uuid": "pulse"}]
+    assert _post(client, old).status_code == 204
+    with closing(sqlite3.connect(db)) as connection, connection:
+        connection.execute("ALTER TABLE activity_health_deletions DROP COLUMN generation")
+        connection.execute("PRAGMA user_version=2")
+        connection.execute(
+            "UPDATE activity_records SET details = json_remove(details, '$.generation')"
+        )
+
+    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_SYNC_GENERATION", "1")
+    with TestClient(activity_sync.create_app(), base_url="https://testserver") as replacement:
+        new = _envelope("2026-01-03T11:00:00Z", 1, {"date": "2026-01-03", "steps": 1200})
+        new["heart_rate"] = [{"time": "2026-01-03T08:00:00Z", "bpm": 65, "uuid": "pulse#1"}]
+        assert _post(replacement, new).status_code == 204
+
+    result = activity_data(db, "7d", "Europe/Warsaw", now=datetime(2026, 1, 3, 13, tzinfo=UTC))
+    series = {row["metric"]: row for row in result["series"]}
+    steps = [point["value"] for point in series["steps"]["points"] if point["value"] is not None]
+    assert steps == [800, 1200]
+    assert series["heart_rate"]["latest"]["value"] == 65
 
 
 def test_empty_wait_and_out_of_scope_health_data_are_not_stored(receiver):

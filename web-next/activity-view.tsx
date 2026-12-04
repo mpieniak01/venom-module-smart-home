@@ -288,7 +288,7 @@ export function ActivityView({ language, period, setPeriod, revision }: {
         </ul>
       </section>}
       {availableExtras.length > 0 && <details className="glass-panel space-y-3 rounded-2xl p-4 sm:p-5"
-        onToggle={event => setExtrasOpen(event.currentTarget.open)}>
+        open={extrasOpen} onToggle={event => setExtrasOpen(event.currentTarget.open)}>
         <summary className="w-fit cursor-pointer py-1 font-semibold text-theme-primary">{copy.extraDetails}</summary>
         {extrasOpen && <div className="grid gap-3 lg:grid-cols-2">{availableExtras.map(card)}</div>}
       </details>}

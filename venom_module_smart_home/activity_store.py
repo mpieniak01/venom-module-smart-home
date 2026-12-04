@@ -26,7 +26,7 @@ _UNITS = {
 _DAY_TOTALS = {"steps", "sleep", "distance", "active_calories", "total_calories"}
 _MONTH_TOTALS = _DAY_TOTALS - {"sleep"}
 _PERIOD_DAYS = {"7d": 7, "30d": 30, "90d": 90}
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 _MAX_SLEEP_SESSIONS = 14
 _MAX_WORKOUTS = 50
 _MI_FITNESS_PACKAGE = "com.xiaomi.wearable"
@@ -43,6 +43,10 @@ class ActivityRecord:
     value: float | None
     day: str | None = None
     details: dict[str, Any] = field(default_factory=dict)
+
+
+def activity_timezone_name() -> str:
+    return os.getenv("VENOM_SMART_HOME_ACTIVITY_TIMEZONE", "").strip() or "Europe/Warsaw"
 
 
 def _utc_iso(value: datetime) -> str:
@@ -73,6 +77,12 @@ def _initialize(connection: sqlite3.Connection) -> None:
         return
     if version == 1:
         _initialize_health_deletions(connection)
+        return
+    if version == 2:
+        connection.execute(
+            "ALTER TABLE activity_health_deletions ADD COLUMN generation INTEGER NOT NULL DEFAULT 0"
+        )
+        connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
         return
     if version != 0:
         raise ValueError(f"Unsupported activity database version: {version}")
@@ -111,6 +121,7 @@ def _initialize_health_deletions(connection: sqlite3.Connection) -> None:
             external_id TEXT NOT NULL,
             revision INTEGER NOT NULL,
             sequence INTEGER NOT NULL,
+            generation INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (metric, external_id)
         )
         """
@@ -119,37 +130,57 @@ def _initialize_health_deletions(connection: sqlite3.Connection) -> None:
 
 
 def record_health_deletions(
-    connection: sqlite3.Connection, deletions: Iterable[tuple[str, str]], version: tuple[int, int]
+    connection: sqlite3.Connection,
+    deletions: Iterable[tuple[str, str]],
+    generation: int,
+    sequence: int,
+    revision: int,
 ) -> None:
     """Remember removals so delayed phone deliveries cannot recreate an older record."""
     for metric, identifier in deletions:
         connection.execute(
             """
-            INSERT INTO activity_health_deletions (metric, external_id, revision, sequence)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO activity_health_deletions
+                (metric, external_id, revision, sequence, generation)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(metric, external_id) DO UPDATE SET
                 revision = excluded.revision,
-                sequence = excluded.sequence
-            WHERE (excluded.revision, excluded.sequence) > (revision, sequence)
+                sequence = excluded.sequence,
+                generation = excluded.generation
+            WHERE (excluded.generation, excluded.sequence) > (generation, sequence)
             """,
-            (metric, identifier, *version),
+            (metric, identifier, revision, sequence, generation),
         )
         # Heart rate samples use the original record identifier followed by "#<time>".
         connection.execute(
             """
             DELETE FROM activity_records
-            WHERE source = 'health_connect' AND metric = ? AND day IS NULL
-                AND (external_id = ? OR (external_id >= ? AND external_id < ?))
-                AND (source_updated, json_extract(details, '$.sequence')) <= (?, ?)
+            WHERE source = 'health_connect' AND metric = :metric AND day IS NULL
+                AND (external_id = :identifier
+                     OR (external_id >= :sample_start AND external_id < :sample_end))
+                AND CASE WHEN json_extract(details, '$.sequence') IS NULL
+                    THEN source_updated < :revision
+                    ELSE (COALESCE(json_extract(details, '$.generation'), 0),
+                          json_extract(details, '$.sequence')) <= (:generation, :sequence)
+                END
             """,
-            (metric, identifier, identifier + "#", identifier + "$", *version),
+            {
+                "metric": metric,
+                "identifier": identifier,
+                "sample_start": identifier + "#",
+                "sample_end": identifier + "$",
+                "revision": revision,
+                "generation": generation,
+                "sequence": sequence,
+            },
         )
 
 
 def live_records(
     connection: sqlite3.Connection,
     records: Iterable[ActivityRecord],
-    version: tuple[int, int],
+    generation: int,
+    sequence: int,
 ) -> Iterator[ActivityRecord]:
     for record in records:
         if record.day is None:
@@ -161,9 +192,9 @@ def live_records(
             deleted = connection.execute(
                 """
                 SELECT 1 FROM activity_health_deletions
-                WHERE metric = ? AND external_id IN (?, ?) AND (revision, sequence) >= (?, ?)
+                WHERE metric = ? AND external_id IN (?, ?) AND (generation, sequence) >= (?, ?)
                 """,
-                (record.metric, record.external_id, parent, *version),
+                (record.metric, record.external_id, parent, generation, sequence),
             ).fetchone()
             if deleted:
                 continue
@@ -186,13 +217,20 @@ def upsert_records(connection: sqlite3.Connection, records: Iterable[ActivityRec
             details = excluded.details,
             source_updated = excluded.source_updated,
             imported_at = excluded.imported_at
-        WHERE (
-            source_updated IS NULL OR excluded.source_updated > source_updated OR
-            (excluded.source_updated = source_updated AND
-             (json_extract(activity_records.details, '$.sequence') IS NULL OR
-              json_extract(excluded.details, '$.sequence') >
-                  json_extract(activity_records.details, '$.sequence')))
-        )
+        WHERE CASE
+            WHEN excluded.source = 'health_connect'
+                AND json_extract(excluded.details, '$.sequence') IS NOT NULL
+                AND json_extract(activity_records.details, '$.sequence') IS NOT NULL
+            THEN (COALESCE(json_extract(excluded.details, '$.generation'), 0),
+                  json_extract(excluded.details, '$.sequence'))
+                > (COALESCE(json_extract(activity_records.details, '$.generation'), 0),
+                   json_extract(activity_records.details, '$.sequence'))
+            ELSE source_updated IS NULL OR excluded.source_updated > source_updated OR
+                (excluded.source_updated = source_updated AND
+                 (json_extract(activity_records.details, '$.sequence') IS NULL OR
+                  json_extract(excluded.details, '$.sequence') >
+                      json_extract(activity_records.details, '$.sequence')))
+        END
             AND (start_at IS NOT excluded.start_at OR end_at IS NOT excluded.end_at
                 OR value IS NOT excluded.value OR day IS NOT excluded.day
                 OR details IS NOT excluded.details)
@@ -530,7 +568,7 @@ def activity_data(
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         if version == 0:
             return data
-        if version not in (1, _SCHEMA_VERSION):
+        if version not in (1, 2, _SCHEMA_VERSION):
             raise ValueError(f"Unsupported activity database version: {version}")
         latest = connection.execute(
             "SELECT MAX(COALESCE(end_at, start_at)) FROM activity_records "
@@ -545,7 +583,7 @@ def activity_data(
         last_sync = connection.execute(
             "SELECT MAX(source_updated) FROM activity_records WHERE source = 'health_connect'"
         ).fetchone()[0]
-        if version == _SCHEMA_VERSION:
+        if version >= 2:
             last_deletion = connection.execute(
                 "SELECT MAX(revision) FROM activity_health_deletions"
             ).fetchone()[0]

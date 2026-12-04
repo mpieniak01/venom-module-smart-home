@@ -17,7 +17,13 @@ from venom_core.core.module_data_policy import (
 )
 
 from ..activity_life_dashboard import SyncBatch, parse_sync
-from ..activity_store import live_records, open_store, record_health_deletions, upsert_records
+from ..activity_store import (
+    activity_timezone_name,
+    live_records,
+    open_store,
+    record_health_deletions,
+    upsert_records,
+)
 
 SYNC_PATH = "/api/v1/smart-home/activity/sync"
 _MAX_BYTES = 10 * 1024 * 1024
@@ -47,9 +53,11 @@ def _store(batch: SyncBatch) -> None:
     ensure_module_mutation_allowed(module_id="smart_home", operation_name="activity_sync")
     path = resolve_module_state_path(module_id="smart_home", file_name="activity.sqlite3")
     with open_store(path) as connection:
-        version = (batch.revision, batch.sequence)
-        record_health_deletions(connection, batch.deleted, version)
-        upsert_records(connection, live_records(connection, batch.records, version))
+        record_health_deletions(
+            connection, batch.deleted, batch.generation, batch.sequence, batch.revision
+        )
+        live = live_records(connection, batch.records, batch.generation, batch.sequence)
+        upsert_records(connection, live)
 
 
 def _signing_secret() -> bytes:
@@ -67,9 +75,16 @@ def create_app() -> FastAPI:
     """Serve the signed receiver independently of the Smart Home read API."""
     secret = _signing_secret()
     try:
-        zone = ZoneInfo(os.getenv("VENOM_SMART_HOME_ACTIVITY_TIMEZONE", "Europe/Warsaw").strip())
+        zone = ZoneInfo(activity_timezone_name())
     except ZoneInfoNotFoundError as exc:
         raise RuntimeError("Invalid VENOM_SMART_HOME_ACTIVITY_TIMEZONE") from exc
+
+    raw_generation = os.getenv("VENOM_SMART_HOME_ACTIVITY_SYNC_GENERATION", "").strip() or "0"
+    if not raw_generation.isascii() or not raw_generation.isdecimal() or len(raw_generation) > 18:
+        raise RuntimeError(
+            "VENOM_SMART_HOME_ACTIVITY_SYNC_GENERATION must be a non-negative integer"
+        )
+    generation = int(raw_generation)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -86,7 +101,7 @@ def create_app() -> FastAPI:
             raise _error(401, "invalid_activity_signature")
 
         try:
-            batch = await run_in_threadpool(parse_sync, body, zone)
+            batch = await run_in_threadpool(parse_sync, body, zone, generation)
         except (ValueError, OverflowError) as exc:
             raise _error(422, "invalid_activity_snapshot") from exc
         if batch is not None and (batch.records or batch.deleted):

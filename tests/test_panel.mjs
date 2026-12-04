@@ -630,6 +630,7 @@ function activityResponse(period, value) {
       { metric: "steps", source: "android", unit: "steps", points: [{ ...point, value: 123 }], latest: { ...point, value: 123 } },
       { metric: "steps", source: "mi_fitness", unit: "steps", points: [point], latest: point },
       { metric: "heart_rate", source: "health_connect", writer: "mi_fitness", unit: "bpm", points: [point], latest: point },
+      { metric: "stress", source: "archive", unit: "score", points: [point], latest: point },
       ...(period === "24h" ? [] : [
         { metric: "distance", source: "health_connect", unit: "m", points: [point], latest: point },
         { metric: "active_calories", source: "health_connect", unit: "kcal", points: [point], latest: point },
@@ -693,8 +694,15 @@ test("only requests personal activity after selecting the enabled tab and uses t
   assert.ok(screen.getByText("Skąd są dane?"));
   assert.ok(workouts.getByText(/1,4 km · 73 kcal/));
 
+  const extrasLabel = screen.getByText("Dodatkowe pomiary");
+  assert.equal(extrasLabel.closest("details").open, false);
+  fireEvent.click(extrasLabel);
+  assert.ok(await screen.findByRole("region", { name: "Stres" }));
   fireEvent.change(screen.getByRole("combobox", { name: "Zakres aktywności" }), { target: { value: "24h" } });
   await waitFor(() => assert.equal(requests.at(-1).period, "24h"));
+  const remountedExtras = (await screen.findByText("Dodatkowe pomiary")).closest("details");
+  assert.notEqual(remountedExtras, extrasLabel.closest("details"));
+  assert.equal(remountedExtras.open, true);
   assert.equal(Boolean(screen.queryByRole("region", { name: "Dystans" })), false);
 });
 

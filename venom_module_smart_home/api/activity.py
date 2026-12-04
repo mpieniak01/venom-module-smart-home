@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+import logging
 import os
+import re
 import sqlite3
 from typing import Literal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from venom_core.api.transport_access import is_localhost_request
 from venom_core.core.module_data_policy import resolve_module_state_path
 
-from ..activity_store import activity_data
+from ..activity_store import activity_data, activity_timezone_name
 
+logger = logging.getLogger(__name__)
+_LOOPBACK_HOST = re.compile(
+    r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", re.IGNORECASE | re.ASCII
+)
 router = APIRouter(prefix="/activity")
 Period = Literal["24h", "7d", "30d", "90d", "all"]
 NO_STORE = {"Cache-Control": "no-store"}
@@ -19,6 +25,10 @@ NO_STORE = {"Cache-Control": "no-store"}
 def _activity_allowed(request: Request) -> bool:
     enabled = os.getenv("VENOM_SMART_HOME_ACTIVITY_ENABLED", "").strip().lower()
     if enabled not in {"1", "true", "yes", "on"} or not is_localhost_request(request):
+        return False
+
+    hosts = request.headers.getlist("host")
+    if len(hosts) != 1 or not _LOOPBACK_HOST.fullmatch(hosts[0]):
         return False
 
     origin = request.headers.get("origin")
@@ -39,12 +49,11 @@ def series(request: Request, response: Response, period: Period = "7d") -> dict:
     if not _activity_allowed(request):
         raise HTTPException(403, detail="activity_local_access_required", headers=NO_STORE)
 
-    zone = os.getenv("VENOM_SMART_HOME_ACTIVITY_TIMEZONE", "Europe/Warsaw").strip()
-    path = resolve_module_state_path(module_id="smart_home", file_name="activity.sqlite3")
     try:
-        ZoneInfo(zone)
-        result = activity_data(path, period, zone)
+        path = resolve_module_state_path(module_id="smart_home", file_name="activity.sqlite3")
+        result = activity_data(path, period, activity_timezone_name())
     except (OSError, sqlite3.Error, ValueError, ZoneInfoNotFoundError) as exc:
+        logger.warning("Activity data unavailable", exc_info=True)
         raise HTTPException(503, detail="activity_data_unavailable", headers=NO_STORE) from exc
     response.headers.update(NO_STORE)
     return result

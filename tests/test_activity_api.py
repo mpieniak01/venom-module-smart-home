@@ -32,9 +32,10 @@ def test_activity_is_opt_in(client, monkeypatch):
     assert denied.headers["Cache-Control"] == "no-store"
 
 
-def test_activity_reads_a_local_empty_store_without_home_assistant(client, monkeypatch, tmp_path):
+@pytest.mark.parametrize("zone", ["", "  ", "Europe/Athens"])
+def test_activity_reads_local_empty_store(client, monkeypatch, tmp_path, zone):
     monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_ENABLED", "true")
-    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_TIMEZONE", "Europe/Warsaw")
+    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_TIMEZONE", zone)
     path = tmp_path / "activity.sqlite3"
     monkeypatch.setattr(activity, "resolve_module_state_path", lambda **_: path)
 
@@ -44,7 +45,7 @@ def test_activity_reads_a_local_empty_store_without_home_assistant(client, monke
     assert response.headers["Cache-Control"] == "no-store"
     payload = response.json()
     assert payload["period"] == "30d"
-    assert payload["timezone"] == "Europe/Warsaw"
+    assert payload["timezone"] == (zone.strip() or "Europe/Warsaw")
     assert payload["series"] == []
     assert payload["last_measurement_at"] is None
     assert not path.exists()
@@ -62,6 +63,24 @@ def test_cross_origin_browser_cannot_read_activity(client, monkeypatch, headers)
     assert client.get(f"{PREFIX}/series", headers=headers).status_code == 403
 
 
+@pytest.mark.parametrize("headers", [
+    {"Host": "other.example"},
+    {"Host": "localhost:invalid"},
+    {"Host": "[::1"},
+    [("Host", "localhost"), ("Host", "localhost")],
+])
+def test_activity_router_does_not_accept_untrusted_host(monkeypatch, headers):
+    monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_ENABLED", "true")
+    app = FastAPI()
+    app.include_router(activity.router, prefix="/api/v1/smart-home")
+    with TestClient(app, base_url=LOCAL_URL, client=("127.0.0.1", 1)) as local_client:
+        capabilities = local_client.get(f"{PREFIX}/capabilities", headers=headers)
+        assert capabilities.json() == {"enabled": False}
+        denied = local_client.get(f"{PREFIX}/series", headers=headers)
+        assert denied.status_code == 403
+        assert denied.json() == {"detail": "activity_local_access_required"}
+
+
 def test_trusted_lan_entry_cannot_read_activity_even_via_loopback(client, monkeypatch):
     monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_ENABLED", "true")
     monkeypatch.setattr(transport_access, "SETTINGS", SimpleNamespace(
@@ -77,7 +96,7 @@ def test_trusted_lan_entry_cannot_read_activity_even_via_loopback(client, monkey
     assert client.get(f"{PREFIX}/series", headers=proxy_headers).status_code == 403
 
 
-def test_read_errors_do_not_expose_storage_details(client, monkeypatch, tmp_path):
+def test_read_errors_do_not_expose_storage_details(client, monkeypatch, tmp_path, caplog):
     monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_ENABLED", "1")
     monkeypatch.setenv("VENOM_SMART_HOME_ACTIVITY_TIMEZONE", "Europe/Warsaw")
     monkeypatch.setattr(activity, "resolve_module_state_path", lambda **_: tmp_path / "private.db")
@@ -90,3 +109,5 @@ def test_read_errors_do_not_expose_storage_details(client, monkeypatch, tmp_path
     assert response.status_code == 503
     assert response.headers["Cache-Control"] == "no-store"
     assert response.json() == {"detail": "activity_data_unavailable"}
+    assert "Activity data unavailable" in caplog.text
+    assert "private storage detail" in caplog.text

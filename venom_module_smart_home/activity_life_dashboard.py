@@ -100,8 +100,9 @@ class _Payload(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class SyncBatch:
-    revision: int
+    generation: int
     sequence: int
+    revision: int
     records: list[ActivityRecord]
     deleted: list[tuple[str, str]]
 
@@ -130,7 +131,7 @@ def _sleep_details(item: _Sleep) -> tuple[datetime, float | None, list[dict[str,
     return start, asleep_seconds / 60 if has_known_stage else None, stages
 
 
-def parse_sync(body: bytes, zone: ZoneInfo) -> SyncBatch | None:
+def parse_sync(body: bytes, zone: ZoneInfo, generation: int) -> SyncBatch | None:
     data = json.loads(body)
     if not isinstance(data, dict) or data.get("source") != "health_connect":
         raise ValueError("Unsupported source")
@@ -150,7 +151,7 @@ def parse_sync(body: bytes, zone: ZoneInfo) -> SyncBatch | None:
         raise ValueError("Invalid snapshot time")
 
     revision = (timestamp - EPOCH) // timedelta(microseconds=1)
-    version = {"source_updated": revision, "sequence": payload.sequence}
+    version = {"source_updated": revision, "sequence": payload.sequence, "generation": generation}
     sender_day = timestamp.astimezone(zone).date()
     records = []
     seen = set()
@@ -216,4 +217,4 @@ def parse_sync(body: bytes, zone: ZoneInfo) -> SyncBatch | None:
         for item in payload.deleted_records
         if item.type in _RAW_METRICS
     ]
-    return SyncBatch(revision, payload.sequence, records, deleted)
+    return SyncBatch(generation, payload.sequence, revision, records, deleted)

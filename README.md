@@ -237,9 +237,9 @@ aktywnych i kalorii całkowitych. Odbiera też pojedyncze pomiary tętna i SpO�
 sesje i fazy snu oraz ukończone treningi. Jeśli aplikacja raportuje dystans lub
 kalorie dla konkretnego treningu, Venom pokazuje je w jego szczegółach.
 
-Ponowienia aktualizują dobę lub rekord o danym identyfikatorze. Odbiornik
-przetwarza zgłoszone usunięcia pomiarów, a opóźniona dostawa może uzupełnić
-brakujące dni. Wykresy dobowe pokazują bieżący dzień jako niepełny i podają
+Odbiornik przetwarza korekty sum dobowych, pomiarów i usunięć według
+licznika wysyłek w obrębie jednej instalacji aplikacji. Opóźniona dostawa
+może uzupełnić brakujące pomiary i dni. Wykresy dobowe pokazują bieżący dzień jako niepełny i podają
 czas ostatniej synchronizacji. Dostępność pomiarów zależy od danych
 zapisanych w Health Connect przez aplikacje na telefonie.
 [Format i zasady wysyłki Life Dashboard](https://github.com/owen282000/life-dashboard-companion-app/blob/1.36.0/docs/webhook.md)
@@ -270,6 +270,13 @@ Wklej tekst sekretu w ustawienie **Signing secret** danego adresu i wykonaj
 uzupełnić wcześniejsze dni dostępne dla aplikacji. Przy wyłączonym PC aplikacja
 kolejkuje nieudane wysyłki w granicach pojemności swojej kolejki.
 [Konfiguracja podpisu i certyfikatu](https://github.com/owen282000/life-dashboard-companion-app/blob/main/docs/webhook.md#the-request)
+
+Odbiornik jest przeznaczony dla jednej instalacji Life Dashboard. Po zmianie
+telefonu albo reinstalacji aplikacji ustaw nowy sekret podpisu i zwiększ
+`VENOM_SMART_HOME_ACTIVITY_SYNC_GENERATION` w środowisku odbiornika, na
+przykład z domyślnego `0` do `1`. Zrestartuj odbiornik i zapisz nowy sekret
+w telefonie. Zachowasz dotychczasową historię, a licznik nowej instalacji
+będzie mógł rozpocząć się od początku.
 
 
 ## Sprawdzanie powiązanych zmian Venoma w CI
