@@ -11,7 +11,7 @@ type Submit = (command: DeviceCommand) => Promise<boolean | undefined>;
 type LightDraft = { setting: LightSetting; sendAfter: number };
 const colorPresets = ["#ffffff", "#ffae6c", "#ef4444", "#22c55e", "#3b82f6", "#a855f7"];
 
-type TouchGesture = { id: number; x: number; y: number; startValue: number; axis?: "x" | "y" };
+type TouchGesture = { id: number; x: number; y: number; startValue: number; thumbRadius: number; axis?: "x" | "y" };
 const gestureThreshold = 8;
 const thumbRadius = 10;
 
@@ -25,7 +25,11 @@ function RangeField({ icon, label, name, value, display, min, max, gradient, onC
   function startTouch(event: PointerEvent<HTMLInputElement>) {
     if (event.pointerType !== "touch" || !event.isPrimary) return;
     event.preventDefault();
-    touch.current = { id: event.pointerId, x: event.clientX, y: event.clientY, startValue: value };
+    const thumbSize = Number.parseFloat(window.getComputedStyle(event.currentTarget).getPropertyValue("--smart-home-range-thumb-size"));
+    touch.current = {
+      id: event.pointerId, x: event.clientX, y: event.clientY, startValue: value,
+      thumbRadius: thumbSize > 0 ? thumbSize / 2 : thumbRadius,
+    };
   }
 
   function moveTouch(event: PointerEvent<HTMLInputElement>) {
@@ -41,7 +45,7 @@ function RangeField({ icon, label, name, value, display, min, max, gradient, onC
 
     const { width } = event.currentTarget.getBoundingClientRect();
     const distance = event.clientX - gesture.x;
-    const trackWidth = Math.max(1, width - 2 * thumbRadius);
+    const trackWidth = Math.max(1, width - 2 * gesture.thumbRadius);
     const level = Math.min(max, Math.max(min, Math.round(gesture.startValue + distance * (max - min) / trackWidth)));
     if (level !== value) onChange(level);
   }
@@ -56,14 +60,14 @@ function RangeField({ icon, label, name, value, display, min, max, gradient, onC
         <span className="flex items-center gap-2">{icon}{label}</span>
         <span className="whitespace-nowrap font-medium tabular-nums text-theme-primary">{display}</span>
       </span>
-      <span className="relative flex items-center" style={{ height: 40 }}>
+      <span data-smart-home-range-hit className="relative flex items-center" style={{ height: "var(--smart-home-range-height, 40px)" }}>
         <span data-smart-home-range-track aria-hidden className="pointer-events-none absolute h-2 overflow-hidden rounded-full bg-theme-overlay-strong">
           {gradient ? <span className="block h-full" style={{ background: "linear-gradient(90deg, #f59e0b, #fffbeb, #7dd3fc)" }} /> :
             <span className="block h-full rounded-full bg-violet-500" style={{ width: fill + "%" }} />}
         </span>
         <input type="range" min={min} max={max} value={value}
           aria-label={name + " · " + label} aria-valuetext={display}
-          style={{ height: 40, background: "transparent", border: 0, padding: 0, touchAction: "pan-y pinch-zoom" }}
+          style={{ height: "var(--smart-home-range-height, 40px)", background: "transparent", border: 0, padding: 0, touchAction: "pan-y pinch-zoom" }}
           className="relative w-full cursor-pointer appearance-none rounded-md bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-400 disabled:cursor-not-allowed
             [&::-webkit-slider-thumb]:h-5 [&::-webkit-slider-thumb]:w-5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow
             [&::-moz-range-thumb]:h-5 [&::-moz-range-thumb]:w-5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-white"
