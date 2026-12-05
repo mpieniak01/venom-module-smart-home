@@ -337,10 +337,21 @@ export default function SmartHomePage() {
           inset-inline: 0;
         }
         @media (max-width: 800px) {
-          [data-module-presentation="embedded"] [data-smart-life-header],
+          [data-module-presentation="embedded"] [data-smart-life-header]:not([data-active-tab="history"]),
           [data-module-presentation="embedded"] [data-smart-home-status="online"]:not(:has([data-smart-home-feedback])),
           [data-module-presentation="embedded"] [data-smart-home-status="online"] [data-smart-home-status-summary] {
             display: none;
+          }
+          [data-module-presentation="embedded"] [data-smart-life-header][data-active-tab="history"] {
+            justify-content: flex-end;
+          }
+          [data-module-presentation="embedded"] [data-smart-life-header] h1 {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+            white-space: nowrap;
           }
           [data-module-presentation="embedded"] [data-smart-home-retry] {
             display: inline-flex;
@@ -429,7 +440,7 @@ export default function SmartHomePage() {
           }
         }
       `}</style>
-      <header data-smart-life-header className="flex items-center justify-between gap-2 sm:gap-4">
+      <header data-smart-life-header data-active-tab={tab} className="flex items-center justify-between gap-2 sm:gap-4">
         <h1 id="smart-home-heading" className="text-2xl font-semibold text-theme-primary sm:text-3xl">Smart Life</h1>
         <Button type="button" variant="outline" aria-label={copy.refresh} className="h-11" onClick={refreshPanel}
           disabled={tab !== "activity" && (refreshing || Boolean(pending))}>
@@ -477,7 +488,7 @@ export default function SmartHomePage() {
               devices ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-500" aria-hidden /> : null}
             {issue ? copy.issues[issue] : devices ? copy.online : copy.loading}
           </p>
-          {issue && <Button data-smart-home-retry type="button" variant="outline" className="hidden h-11"
+          {issue && tab !== "history" && <Button data-smart-home-retry type="button" variant="outline" className="hidden h-11"
             disabled={refreshing || Boolean(pending)} onClick={refreshPanel}>{copy.refresh}</Button>}
           {!issue && feedback && <p data-smart-home-feedback>{copy[feedback]}</p>}
         </div>}

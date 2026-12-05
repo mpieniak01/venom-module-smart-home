@@ -123,7 +123,7 @@ test("refreshes the selected history and ignores a late response from another de
     return entry(historyRequests.length === 2 ? "Wynik Żyrandola" : "Odświeżony wynik");
   });
 
-  render(createElement(SmartHomePage));
+  render(createElement("div", { "data-module-presentation": "embedded" }, createElement(SmartHomePage)));
   await screen.findByText("Home Assistant · online");
   fireEvent.keyDown(screen.getByRole("tab", { name: "Urządzenia" }), { key: "ArrowRight" });
   await waitFor(() => assert.equal(historyRequests.length, 1));
@@ -134,7 +134,9 @@ test("refreshes the selected history and ignores a late response from another de
   assert.equal(screen.queryByText("Spóźniona odpowiedź Lampki"), null);
   assert.ok(screen.getByText("Wynik Żyrandola"));
 
-  fireEvent.click(screen.getByRole("button", { name: "Odśwież" }));
+  const refresh = screen.getByRole("button", { name: "Odśwież" });
+  assert.equal(refresh.closest("header").dataset.activeTab, "history");
+  fireEvent.click(refresh);
   await screen.findByText("Odświeżony wynik");
   assert.deepEqual(historyRequests.map(({ device }) => device), ["light.lampka", "light.zyrandol", "light.zyrandol"]);
 });

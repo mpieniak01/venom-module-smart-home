@@ -102,13 +102,21 @@ def test_short_view_uses_todays_sync_total_and_fresh_source_intervals(receiver):
     ]
     assert _post(client, payload).status_code == 204
     with closing(sqlite3.connect(db)) as connection, connection:
-        connection.execute(
+        connection.executemany(
             """
             INSERT INTO activity_records
                 (metric, source, external_id, start_at, end_at, value, details)
-            VALUES ('steps', 'mi_fitness', 'manual', ?, ?, 547, '{}')
+            VALUES ('steps', 'mi_fitness', ?, ?, ?, ?, '{}')
             """,
-            ("2026-01-03T07:00:00.000000+00:00", "2026-01-03T07:30:00.000000+00:00"),
+            [
+                (record_id, f"2026-01-03T{start}.000000+00:00",
+                 f"2026-01-03T{end}.000000+00:00", value)
+                for record_id, start, end, value in [
+                    ("manual", "07:00:00", "07:30:00", 547),
+                    ("overlap", "17:55:00", "18:05:00", 600),
+                    ("adjacent", "18:29:59", "18:30:00", 2),
+                ]
+            ],
         )
 
     now = datetime(2026, 1, 3, 20, 47, tzinfo=UTC)
@@ -120,10 +128,12 @@ def test_short_view_uses_todays_sync_total_and_fresh_source_intervals(receiver):
     steps = [series for series in result["series"] if series["metric"] == "steps"]
     assert {series["source"]: series["latest"]["value"] for series in steps} == {
         "android": 28,
-        "mi_fitness": 10,
+        "mi_fitness": 12,
     }
+    xiaomi = next(series for series in steps if series["source"] == "mi_fitness")
+    assert [point["value"] for point in xiaomi["points"]] == [547, *([None] * 10), 12]
     assert all(series["synced"] for series in steps)
-    assert result["last_measurement_at"] == "2026-01-03T18:29:59.000000+00:00"
+    assert result["last_measurement_at"] == "2026-01-03T18:30:00.000000+00:00"
 
     after_midnight = activity_data(
         db, "24h", "Europe/Warsaw", now=datetime(2026, 1, 3, 23, 1, tzinfo=UTC)

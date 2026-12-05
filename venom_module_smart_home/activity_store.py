@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
@@ -382,7 +382,7 @@ def _buckets(
     set[tuple[str, str]],
 ]:
     groups: dict[tuple[str, str], dict[date | datetime, _Bucket]] = defaultdict(dict)
-    synced_samples: dict[tuple[str, str], dict[date | datetime, _Bucket]] = defaultdict(dict)
+    synced_intervals: dict[tuple[str, str], deque[tuple[str, str]]] = defaultdict(deque)
     health_origins: dict[str, set[str | None]] = defaultdict(set)
     from_at = _utc_iso(window.start) if window.start else ""
     step_end: dict[tuple[str, bool], str] = {}
@@ -401,26 +401,32 @@ def _buckets(
             if start < from_at and metric != "sleep":
                 # A total for an interval cannot be divided accurately at the window boundary.
                 continue
-            if metric == "steps" and end is not None:
-                step_key = (source, is_synced_sample)
-                if start < step_end.get(step_key, ""):
+            step_key = (source, is_synced_sample)
+            if metric == "steps" and end is not None and start < step_end.get(step_key, ""):
+                continue
+            group = (metric, source)
+            if is_synced_sample:
+                synced_intervals[group].append((start, end or start))
+            elif synced := synced_intervals.get(group):
+                # Sync rows come first. Imports are sorted by start, so expired
+                # intervals can be discarded as we walk each series.
+                while synced and synced[0][1] <= start and synced[0][0] != start:
+                    synced.popleft()
+                if synced and (synced[0][0] == start or synced[0][0] < (end or start)):
                     continue
+            if metric == "steps" and end is not None:
                 step_end[step_key] = end
         key = _row_bucket_key(row, metric, window)
         if source == "health_connect":
             health_origins[metric].add(origin)
         partial = details.get("partial", row["day"] is None)
-        target = synced_samples if is_synced_sample else groups
-        bucket = target[metric, source].setdefault(key, _Bucket())
+        bucket = groups[metric, source].setdefault(key, _Bucket())
         bucket.add(value, details.get("low"), details.get("high"), details.get("count", 1), partial)
         if not window.short:
             bucket.coverage_days = 1
-    # Prefer the phone's synced intervals to a manual import of the same source.
-    # Both deliveries can contain copies of the same Health Connect records.
-    groups.update(synced_samples)
     if not window.short:
         _mark_partial_days(groups, window.today)
-    return groups, health_origins, set(synced_samples)
+    return groups, health_origins, set(synced_intervals)
 
 
 def _mark_partial_days(groups: dict, today: date) -> None:
@@ -508,9 +514,9 @@ def _read_buckets(connection: sqlite3.Connection, window: _Window) -> Iterable[s
             WHERE day IS NULL AND COALESCE(end_at, start_at) BETWEEN ? AND ?
                 AND (metric IN ({placeholders})
                      OR (source = 'health_connect' AND metric IN ({samples})))
-            ORDER BY start_at, external_id
+            ORDER BY (metric IN ({samples})) DESC, start_at, external_id
             """,
-            (start, end, *metrics, *sample_metrics),
+            (start, end, *metrics, *sample_metrics, *sample_metrics),
         )
     return connection.execute(
         f"""
